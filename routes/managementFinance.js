@@ -293,12 +293,11 @@ router.get('/invoices', async (req, res) => {
             }
         );
 
-        const viewTenantId = String(req.query.view || '');
-        const statementRow =
-            rows.find((r) => String(r.tenant_id) === viewTenantId) ||
-            rows.find((r) => r.has_invoice) ||
-            rows[0] ||
-            null;
+        // Default kosong: hanya tampilkan form invoice jika tenant dipilih eksplisit via ?view=
+        const viewTenantId = String(req.query.view || '').trim();
+        const statementRow = viewTenantId
+            ? (rows.find((r) => String(r.tenant_id) === viewTenantId) || null)
+            : null;
         const statementInvoice = statementRow && statementRow.has_invoice
             ? await platformFinanceService.getTenantInvoice(statementRow.invoice_id)
             : null;
@@ -445,6 +444,114 @@ router.post('/invoices/:id/status', async (req, res) => {
             }));
         }
         res.redirect(`/management/finance/invoices/${req.params.id}?error=${encodeURIComponent(err.message)}`);
+    }
+});
+
+function normalizeWhatsAppPhone(raw) {
+    let digits = String(raw || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('0')) digits = `62${digits.slice(1)}`;
+    if (!digits.startsWith('62')) digits = `62${digits}`;
+    return digits;
+}
+
+router.post('/invoices/:id/send-whatsapp', async (req, res) => {
+    const toList = req.body.return_to === 'list';
+    const fs = require('fs');
+    const path = require('path');
+    let tempPdfPath = null;
+    try {
+        let invoice = await platformFinanceService.getTenantInvoice(req.params.id);
+        if (!invoice) throw new Error('Invoice tidak ditemukan.');
+        if (invoice.status === 'paid') throw new Error('Invoice sudah lunas.');
+
+        const owner = invoice.ownerSnapshot || {};
+        const phone = normalizeWhatsAppPhone(invoice.owner_phone || owner.owner_phone || '');
+        if (!phone) throw new Error('Nomor HP owner tenant belum diisi.');
+
+        const whatsappNotifications = require('../config/whatsapp-notifications');
+        const resolved = await whatsappNotifications.resolveSendProvider(null);
+        const provider = resolved && resolved.provider;
+        if (!provider) {
+            throw new Error(resolved?.error || 'WhatsApp gateway belum terhubung. Periksa Pengaturan WhatsApp.');
+        }
+
+        const { generateTenantInvoicePdf } = require('../config/platform/tenantInvoicePdf');
+        const company = res.locals.platformCompany
+            || await require('../config/platform/platformSettingsService').getCompanyProfile();
+        const pdfResult = await generateTenantInvoicePdf(invoice.id, { invoice, company });
+
+        const tempDir = path.join(__dirname, '../temp');
+        if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
+        tempPdfPath = path.join(tempDir, pdfResult.fileName);
+        fs.writeFileSync(tempPdfPath, pdfResult.buffer);
+
+        const monthFull = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+        const ps = String(invoice.period_start || '').slice(0, 7).split('-').map(Number);
+        const periodLabel = ps[0] && ps[1] ? `${monthFull[ps[1] - 1]} ${ps[0]}` : (invoice.period_start || '-');
+        const tenantName = invoice.tenant_name || owner.tenant_name || 'Tenant';
+        const companyName = (company && company.company_name) || 'PT Kalimasada Inti Sarana';
+        const total = formatRupiah(invoice.total_amount);
+        const message = [
+            `Halo ${tenantName},`,
+            '',
+            `Berikut invoice *${invoice.invoice_number}* dari ${companyName}.`,
+            `Periode: ${periodLabel}`,
+            `Total: ${total}`,
+            '',
+            'File PDF invoice terlampir.',
+            '',
+            'Terima kasih.',
+        ].join('\n');
+
+        const formattedNumber = whatsappNotifications.formatPhoneNumber(phone);
+        const sendResult = await provider.sendMedia(formattedNumber, tempPdfPath, message, {
+            mimetype: 'application/pdf',
+            fileName: pdfResult.fileName,
+        });
+        if (!sendResult || !sendResult.success) {
+            throw new Error(sendResult?.error || 'Gagal mengirim PDF lewat WhatsApp.');
+        }
+
+        if (invoice.status === 'draft') {
+            invoice = await platformFinanceService.updateTenantInvoiceStatus(invoice.id, 'sent');
+        }
+        await tenantStore.auditLog({
+            actorType: 'platform_admin',
+            actorId: req.session?.platformAdminId || null,
+            action: 'platform_finance_invoice_sent_whatsapp',
+            tenantId: Number(invoice.tenant_id),
+            details: {
+                invoice_id: invoice.id,
+                invoice_number: invoice.invoice_number,
+                phone,
+                with_pdf: true,
+                file_name: pdfResult.fileName,
+            },
+        }).catch(() => {});
+
+        if (toList) {
+            return res.redirect(invoiceListUrl(invoice.period_start, {
+                success: 'sent_wa',
+                view: invoice.tenant_id,
+            }));
+        }
+        return res.redirect(`/management/finance/invoices/${invoice.id}?success=sent_wa`);
+    } catch (err) {
+        if (toList) {
+            const invoice = await platformFinanceService.getTenantInvoice(req.params.id).catch(() => null);
+            return res.redirect(invoiceListUrl(invoice?.period_start, {
+                error: err.message,
+                view: invoice?.tenant_id || '',
+            }));
+        }
+        res.redirect(`/management/finance/invoices/${req.params.id}?error=${encodeURIComponent(err.message)}`);
+    } finally {
+        if (tempPdfPath) {
+            try {
+                if (fs.existsSync(tempPdfPath)) fs.unlinkSync(tempPdfPath);
+            } catch (_) { /* ignore cleanup errors */ }
+        }
     }
 });
 

@@ -8,6 +8,8 @@
   const financeOpen = active && String(active).startsWith('finance');
   const tenantsOpen = active && String(active).startsWith('tenants');
   const mbarTitle = (typeof title !== 'undefined' && title) ? String(title).split(' — ')[0] : 'Management';
+  // Flag dari config/platform/managementFeatureFlags.js (default: disembunyikan)
+  const showTaxFeesMenu = (typeof showFinanceTaxFeesMenu !== 'undefined') ? !!showFinanceTaxFeesMenu : false;
 %>
 <header class="km-mbar">
   <button type="button" class="km-mbar__btn" id="kmNavOpen" aria-label="Buka menu" aria-controls="kmSidebar" aria-expanded="false">
@@ -95,10 +97,12 @@
           <span class="km-nav-icon km-nav-icon--sub"><i class="bi bi-receipt"></i></span>
           <span>Invoice Tenant</span>
         </a>
+        <% if (showTaxFeesMenu) { %>
         <a href="/management/finance/tax-fees" class="km-nav-submenu__item km-nav-item--finance-tax-fees <%= active === 'finance-tax-fees' ? 'active' : '' %>">
           <span class="km-nav-icon km-nav-icon--sub"><i class="bi bi-percent"></i></span>
           <span>Pajak &amp; Fee</span>
         </a>
+        <% } %>
         <a href="/management/finance/income" class="km-nav-submenu__item km-nav-item--finance-income <%= active === 'finance-income' ? 'active' : '' %>">
           <span class="km-nav-icon km-nav-icon--sub"><i class="bi bi-arrow-down-circle"></i></span>
           <span>Catatan Pemasukan</span>

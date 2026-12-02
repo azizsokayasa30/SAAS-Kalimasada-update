@@ -119,6 +119,8 @@ router.use(platformAuth);
 router.use((req, res, next) => {
     res.locals.formatRupiah = formatRupiah;
     res.locals.formatRupiahShort = formatRupiahShort;
+    const featureFlags = require('../config/platform/managementFeatureFlags');
+    res.locals.showFinanceTaxFeesMenu = !!featureFlags.showFinanceTaxFeesMenu;
     next();
 });
 

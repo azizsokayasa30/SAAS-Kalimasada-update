@@ -41,6 +41,7 @@
   <% if (flash && flash.success === 'created') { %><div class="alert alert-success"><i class="bi bi-check-circle me-1"></i> Invoice berhasil dibuat sebagai draft.</div><% } %>
   <% if (flash && flash.success === 'saved') { %><div class="alert alert-success"><i class="bi bi-check-circle me-1"></i> Perubahan invoice tersimpan.</div><% } %>
   <% if (flash && flash.success === 'updated') { %><div class="alert alert-success"><i class="bi bi-check-circle me-1"></i> Status invoice diperbarui.</div><% } %>
+  <% if (flash && flash.success === 'sent_wa') { %><div class="alert alert-success"><i class="bi bi-whatsapp me-1"></i> Invoice PDF berhasil dikirim ke WhatsApp owner tenant.</div><% } %>
   <% if (flash && flash.success === 'deleted') { %><div class="alert alert-success"><i class="bi bi-trash me-1"></i> Invoice draft dihapus.</div><% } %>
   <% if (flash && flash.success === 'restored') { %><div class="alert alert-success"><i class="bi bi-arrow-counterclockwise me-1"></i> Backup finance berhasil di-restore.</div><% } %>
   <% if (flash && flash.error) { %><div class="alert alert-danger"><i class="bi bi-exclamation-triangle me-1"></i> <%= flash.error %></div><% } %>
@@ -95,14 +96,14 @@
       <% } %>
       <span class="km-ipk__body">
         <span class="km-ipk__label">Kepada</span>
-        <strong class="km-ipk__name"><%= sRow ? tName : 'Belum ada tenant' %></strong>
-        <span class="km-ipk__meta"><%= sRow ? (tMeta || 'Tenant') : 'Tambahkan tenant untuk membuat invoice' %></span>
+        <strong class="km-ipk__name"><%= sRow ? tName : (rows.length ? 'Pilih tenant' : 'Belum ada tenant') %></strong>
+        <span class="km-ipk__meta"><%= sRow ? (tMeta || 'Tenant') : (rows.length ? 'Pilih tenant untuk membuat atau melihat invoice' : 'Tambahkan tenant untuk membuat invoice') %></span>
       </span>
-      <% if (rows.length > 1) { %>
-        <span class="km-ipk__switch"><i class="bi bi-arrow-left-right"></i> Ganti</span>
+      <% if (rows.length) { %>
+        <span class="km-ipk__switch"><i class="bi bi-arrow-left-right"></i> <%= sRow ? 'Ganti' : 'Pilih' %></span>
       <% } %>
       <select name="view" id="pickTenant" class="km-ipk__overlay" <%= rows.length ? '' : 'disabled' %>>
-        <% if (!rows.length) { %><option value="">Belum ada tenant</option><% } %>
+        <option value=""><%= rows.length ? '— Pilih tenant —' : 'Belum ada tenant' %></option>
         <% rows.forEach(function (r) {
              const st = r.has_invoice ? (r.status || 'draft') : 'none';
         %>
@@ -125,10 +126,16 @@
 
   <% if (!sRow) { %>
     <div class="km-card km-bbs-editor km-bbs-editor--empty">
-      <i class="bi bi-buildings"></i>
-      <strong>Belum ada tenant</strong>
-      <span>Tambahkan tenant terlebih dahulu, lalu buat Branch Billing Statement di halaman ini.</span>
-      <a href="/management/tenants/new" class="btn btn-km-primary btn-sm"><i class="bi bi-plus-lg"></i> Tambah Tenant</a>
+      <% if (!rows.length) { %>
+        <i class="bi bi-buildings"></i>
+        <strong>Belum ada tenant</strong>
+        <span>Tambahkan tenant terlebih dahulu, lalu buat Branch Billing Statement di halaman ini.</span>
+        <a href="/management/tenants/new" class="btn btn-km-primary btn-sm"><i class="bi bi-plus-lg"></i> Tambah Tenant</a>
+      <% } else { %>
+        <i class="bi bi-file-earmark-plus"></i>
+        <strong>Pilih tenant</strong>
+        <span>Halaman invoice kosong secara default. Pilih tenant di atas untuk membuat atau melihat invoice periode ini.</span>
+      <% } %>
     </div>
   <% } else { %>
   <div class="km-bbs-modebar <%= locked ? 'is-locked' : (sInv ? 'is-edit' : 'is-new') %>">
@@ -151,7 +158,7 @@
         <span class="km-bbs-paper__logo-wrap"><img class="km-bbs-paper__logo" src="<%= company.logo_path || '/img/logo.png' %>" alt="<%= company.company_name || 'PT Kalimasada Inti Sarana' %>" onerror="this.src='/img/logo.png'"></span>
         <div class="km-bbs-paper__label">Info Invoice</div>
         <dl class="km-bbs-facts km-bbs-facts--brand">
-          <div><dt>No. Invoice</dt><dd><%= sInv ? sInv.invoice_number : 'Otomatis' %></dd></div>
+          <div><dt>No. Invoice</dt><dd><% if (sInv && sInv.invoice_number) { %><button type="button" class="km-inv-copy js-copy-inv" data-copy="<%= sInv.invoice_number %>" title="Klik untuk salin nomor invoice"><span class="km-inv-copy__text"><%= sInv.invoice_number %></span><i class="bi bi-clipboard" aria-hidden="true"></i></button><% } else { %>Otomatis<% } %></dd></div>
           <div><dt>Periode</dt><dd><%= periodLabel %></dd></div>
           <div><dt>Tanggal</dt><dd><%= sInv ? fmtDate(sInv.created_at) : fmtDate(todayIso) %></dd></div>
         </dl>
@@ -172,7 +179,6 @@
             <table class="km-bbs-paper__info">
               <tr><th>Phone</th><td>:</td><td><%= tPhone || '-' %></td></tr>
               <tr><th>Email</th><td>:</td><td><%= tEmail || '-' %></td></tr>
-              <tr><th>Owner</th><td>:</td><td><%= tOwner || '-' %></td></tr>
               <% if (tHost) { %><tr><th>Host</th><td>:</td><td><%= tHost %></td></tr><% } %>
             </table>
           </div>
@@ -305,8 +311,10 @@
             <tr>
               <th class="col-no">No</th>
               <th>Tenant</th>
-              <th>No. Invoice</th>
-              <th>Status</th>
+              <th class="col-inv">No. Invoice</th>
+              <th class="col-flag">Dibuat</th>
+              <th class="col-flag">Dikirim</th>
+              <th class="col-flag">Lunas</th>
               <th class="col-amt">Total</th>
               <th class="col-paid">Pembayaran</th>
               <th class="col-act">Aksi</th>
@@ -316,12 +324,15 @@
             <% rows.forEach(function (r, idx) {
                  const st = r.has_invoice ? (r.status || 'draft') : 'none';
                  const isPaid = st === 'paid';
+                 const isSent = st === 'sent' || st === 'paid';
                  const isDraft = st === 'draft';
+                 const isCreated = !!r.has_invoice;
                  const isActive = sRow && String(sRow.tenant_id) === String(r.tenant_id);
                  const editHref = '?' + listQs + '&view=' + encodeURIComponent(r.tenant_id);
                  const name = String(r.tenant_name || '-');
                  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0]; }).join('').toUpperCase() || 'T';
                  const hue = name.split('').reduce(function (h, c) { return (h * 31 + c.charCodeAt(0)) % 360; }, 7);
+                 const hasPhone = !!String(r.owner_phone || '').trim();
             %>
               <tr class="<%= isActive ? 'is-active' : '' %> <%= isPaid ? 'is-paid' : '' %> <%= st === 'none' ? 'is-pending' : '' %>">
                 <td class="col-no"><%= idx + 1 %></td>
@@ -334,17 +345,26 @@
                     </div>
                   </div>
                 </td>
-                <td>
+                <td class="col-inv">
                   <% if (r.has_invoice && r.invoice_number) { %>
-                    <span class="km-inv-roster__num"><%= r.invoice_number %></span>
+                    <button type="button" class="km-inv-roster__num km-inv-copy js-copy-inv" data-copy="<%= r.invoice_number %>" title="Klik untuk salin <%= r.invoice_number %>"><span class="km-inv-copy__text"><%= r.invoice_number %></span><i class="bi bi-clipboard" aria-hidden="true"></i></button>
                   <% } else { %>
                     <span class="km-inv-roster__dash">Belum ada</span>
                   <% } %>
                 </td>
-                <td>
-                  <span class="km-inv-pill km-inv-pill--<%= st %>">
-                    <i class="bi <%= statusIcons[st] || 'bi-circle' %>"></i>
-                    <%= statusLabels[st] || st %>
+                <td class="col-flag">
+                  <span class="km-inv-flag <%= isCreated ? 'is-yes' : 'is-no' %>" title="<%= isCreated ? 'Sudah dibuat' : 'Belum dibuat' %>">
+                    <i class="bi <%= isCreated ? 'bi-check-circle-fill' : 'bi-x-circle-fill' %>" aria-hidden="true"></i>
+                  </span>
+                </td>
+                <td class="col-flag">
+                  <span class="km-inv-flag <%= isSent ? 'is-yes' : 'is-no' %>" title="<%= isSent ? 'Sudah dikirim' : 'Belum dikirim' %>">
+                    <i class="bi <%= isSent ? 'bi-check-circle-fill' : 'bi-x-circle-fill' %>" aria-hidden="true"></i>
+                  </span>
+                </td>
+                <td class="col-flag">
+                  <span class="km-inv-flag <%= isPaid ? 'is-yes' : 'is-no' %>" title="<%= isPaid ? 'Sudah lunas' : 'Belum lunas' %>">
+                    <i class="bi <%= isPaid ? 'bi-check-circle-fill' : 'bi-x-circle-fill' %>" aria-hidden="true"></i>
                   </span>
                 </td>
                 <td class="col-amt">
@@ -367,6 +387,16 @@
                   <div class="km-inv-roster__actions" role="group" aria-label="Aksi invoice <%= r.tenant_name %>">
                     <% if (r.has_invoice) { %>
                       <a href="/management/finance/invoices/<%= r.invoice_id %>" class="km-inv-act km-inv-act--view" title="Lihat"><i class="bi bi-eye"></i><span>Lihat</span></a>
+                      <% if (hasPhone && !isPaid) { %>
+                        <form method="POST" action="/management/finance/invoices/<%= r.invoice_id %>/send-whatsapp" class="d-inline">
+                          <input type="hidden" name="return_to" value="list">
+                          <button type="submit" class="km-inv-act km-inv-act--wa" title="Kirim invoice ke WhatsApp"><i class="bi bi-whatsapp"></i><span>Kirim</span></button>
+                        </form>
+                      <% } else if (!hasPhone) { %>
+                        <button type="button" class="km-inv-act is-disabled" disabled title="Nomor HP owner belum diisi"><i class="bi bi-whatsapp"></i><span>Kirim</span></button>
+                      <% } else { %>
+                        <button type="button" class="km-inv-act is-disabled" disabled title="Invoice sudah lunas"><i class="bi bi-whatsapp"></i><span>Kirim</span></button>
+                      <% } %>
                       <% if (!isPaid) { %>
                         <form method="POST" action="/management/finance/invoices/<%= r.invoice_id %>/status" class="d-inline">
                           <input type="hidden" name="status" value="paid">
@@ -387,6 +417,7 @@
                       <% } %>
                     <% } else { %>
                       <button type="button" class="km-inv-act is-disabled" disabled title="Belum ada invoice"><i class="bi bi-eye"></i><span>Lihat</span></button>
+                      <button type="button" class="km-inv-act is-disabled" disabled title="Belum ada invoice"><i class="bi bi-whatsapp"></i><span>Kirim</span></button>
                       <button type="button" class="km-inv-act is-disabled" disabled title="Belum ada invoice"><i class="bi bi-check2-circle"></i><span>Lunas</span></button>
                       <a href="<%= editHref %>" class="km-inv-act km-inv-act--edit" title="Buat invoice"><i class="bi bi-pencil-square"></i><span>Edit</span></a>
                       <button type="button" class="km-inv-act is-disabled" disabled title="Belum ada invoice"><i class="bi bi-trash3"></i><span>Hapus</span></button>
@@ -403,6 +434,54 @@
 </main>
 <script>
 (function () {
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+
+  function markCopied(btn) {
+    btn.classList.add('is-copied');
+    var icon = btn.querySelector('.bi');
+    if (icon) {
+      icon.classList.remove('bi-clipboard');
+      icon.classList.add('bi-clipboard-check');
+    }
+    var prev = btn.getAttribute('title') || '';
+    btn.setAttribute('title', 'Tersalin');
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(function () {
+      btn.classList.remove('is-copied');
+      if (icon) {
+        icon.classList.remove('bi-clipboard-check');
+        icon.classList.add('bi-clipboard');
+      }
+      btn.setAttribute('title', prev || 'Klik untuk salin nomor invoice');
+    }, 1400);
+  }
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('.js-copy-inv');
+    if (!btn) return;
+    var text = (btn.getAttribute('data-copy') || '').trim();
+    if (!text) return;
+    e.preventDefault();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { markCopied(btn); }).catch(function () {
+        fallbackCopy(text);
+        markCopied(btn);
+      });
+    } else {
+      fallbackCopy(text);
+      markCopied(btn);
+    }
+  });
+
   var periodForm = document.getElementById('invoicePeriodForm');
   if (periodForm) {
     periodForm.querySelectorAll('select').forEach(function (sel) {

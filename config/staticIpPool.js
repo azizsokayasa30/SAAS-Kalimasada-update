@@ -10,8 +10,16 @@ const { sanitizeIp, getCustomerStaticIp } = require('./staticIPProvisioning');
 
 const DB_PATH = path.join(__dirname, '../data/billing.db');
 
+/** Backfill connection_type cukup sekali per proses — jangan UPDATE massal tiap request. */
+let connectionTypeBackfillDone = false;
+
 function openDb() {
-    return new sqlite3.Database(DB_PATH);
+    const db = new sqlite3.Database(DB_PATH);
+    try {
+        db.configure('busyTimeout', 30000);
+    } catch (_) { /* older sqlite3 */ }
+    db.run('PRAGMA busy_timeout = 30000');
+    return db;
 }
 
 function run(db, sql, params = []) {
@@ -156,13 +164,20 @@ async function ensureStaticIpSchema(db) {
             logger.warn(`[STATIC-IP-POOL] connection_type: ${err.message}`);
         }
     });
-    await run(
-        db,
-        `UPDATE customers SET connection_type = 'static_ip'
-         WHERE (IFNULL(TRIM(pppoe_username),'') = '')
-           AND (IFNULL(TRIM(static_ip),'') != '' OR IFNULL(TRIM(assigned_ip),'') != '')
-           AND (connection_type IS NULL OR connection_type = '' OR connection_type = 'pppoe')`
-    ).catch((err) => logger.warn(`[STATIC-IP-POOL] backfill connection_type: ${err.message}`));
+    if (!connectionTypeBackfillDone) {
+        try {
+            await run(
+                db,
+                `UPDATE customers SET connection_type = 'static_ip'
+                 WHERE (IFNULL(TRIM(pppoe_username),'') = '')
+                   AND (IFNULL(TRIM(static_ip),'') != '' OR IFNULL(TRIM(assigned_ip),'') != '')
+                   AND (connection_type IS NULL OR connection_type = '' OR connection_type = 'pppoe')`
+            );
+            connectionTypeBackfillDone = true;
+        } catch (err) {
+            logger.warn(`[STATIC-IP-POOL] backfill connection_type: ${err.message}`);
+        }
+    }
 }
 
 async function withDb(fn) {

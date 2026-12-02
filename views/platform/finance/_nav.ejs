@@ -1,3 +1,7 @@
+<%
+  // Flag dari config/platform/managementFeatureFlags.js (default: disembunyikan)
+  const showTaxFeesMenu = (typeof showFinanceTaxFeesMenu !== 'undefined') ? !!showFinanceTaxFeesMenu : false;
+%>
 <nav class="km-finance-nav" aria-label="Sub menu finance">
   <a href="/management/finance/payments" class="km-finance-nav__item <%= financeSection === 'payments' ? 'active' : '' %>">
     <i class="bi bi-credit-card-2-front"></i> Riwayat Pembayaran
@@ -8,9 +12,11 @@
   <a href="/management/finance/invoices" class="km-finance-nav__item <%= financeSection === 'invoices' ? 'active' : '' %>">
     <i class="bi bi-receipt"></i> Invoice Tenant
   </a>
+  <% if (showTaxFeesMenu) { %>
   <a href="/management/finance/tax-fees" class="km-finance-nav__item <%= financeSection === 'tax-fees' ? 'active' : '' %>">
     <i class="bi bi-percent"></i> Pajak &amp; Fee
   </a>
+  <% } %>
   <a href="/management/finance/income" class="km-finance-nav__item <%= financeSection === 'income' ? 'active' : '' %>">
     <i class="bi bi-arrow-down-circle"></i> Pemasukan
   </a>

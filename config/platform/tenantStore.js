@@ -16,7 +16,12 @@ let db = null;
 function getDb() {
     if (db) return db;
     db = new sqlite3.Database(DB_PATH);
-    db.run('PRAGMA foreign_keys = ON');
+    try {
+        db.configure('busyTimeout', 30000);
+    } catch (_) { /* older sqlite3 */ }
+    db.exec(
+        'PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 30000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;'
+    );
     return db;
 }
 

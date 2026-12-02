@@ -34,6 +34,7 @@
 
   <% if (flash && flash.success === 'created') { %><div class="alert alert-success">Invoice berhasil dibuat.</div><% } %>
   <% if (flash && flash.success === 'updated') { %><div class="alert alert-success">Status invoice diperbarui.</div><% } %>
+  <% if (flash && flash.success === 'sent_wa') { %><div class="alert alert-success"><i class="bi bi-whatsapp me-1"></i> Invoice PDF berhasil dikirim ke WhatsApp owner tenant.</div><% } %>
   <% if (flash && flash.success === 'restored') { %><div class="alert alert-success">Backup finance berhasil di-restore.</div><% } %>
   <% if (flash && flash.error) { %><div class="alert alert-danger"><%= flash.error %></div><% } %>
 

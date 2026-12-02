@@ -141,12 +141,12 @@
       + '</div>';
   }
 
-  function draw(canvas, graph, axis) {
-    if (!window.Chart || !canvas) return;
+  function draw(canvas, graph, axis, drawOpts) {
+    if (!window.Chart || !canvas) return null;
     var existing = window.Chart.getChart(canvas);
     if (existing) existing.destroy();
     var points = Array.isArray(graph.points) ? graph.points : [];
-    if (!points.length) return;
+    if (!points.length) return null;
     var xMin = points[0].t;
     var xMax = points[points.length - 1].t;
     points.forEach(function (p) {
@@ -206,13 +206,15 @@
       });
     }
     var span = xMax - xMin;
-    var colors = chartTheme();
+    var colors = (drawOpts && drawOpts.theme) || chartTheme();
+    var responsive = !(drawOpts && drawOpts.responsive === false);
     var chart = new window.Chart(canvas, {
       type: 'line',
       data: { datasets: datasets },
       options: {
-        responsive: true,
+        responsive: responsive,
         maintainAspectRatio: false,
+        devicePixelRatio: (drawOpts && drawOpts.devicePixelRatio) || undefined,
         animation: false,
         parsing: false,
         layout: { padding: { left: 0, right: 2, top: 8, bottom: 0 } },
@@ -221,6 +223,7 @@
         plugins: {
           legend: { display: false },
           tooltip: {
+            enabled: !(drawOpts && drawOpts.tooltip === false),
             filter: function (item) { return !item.dataset.thLine; },
             callbacks: {
               title: function (items) { return items.length ? formatTick(items[0].parsed.x) : ''; },
@@ -294,11 +297,14 @@
         }
       }]
     });
-    requestAnimationFrame(function () {
-      if (!canvas.isConnected || !window.Chart) return;
-      var live = window.Chart.getChart(canvas);
-      if (live) live.resize();
-    });
+    if (responsive) {
+      requestAnimationFrame(function () {
+        if (!canvas.isConnected || !window.Chart) return;
+        var live = window.Chart.getChart(canvas);
+        if (live) live.resize();
+      });
+    }
+    return chart;
   }
 
   function axisFromPayload(payload) {
@@ -320,15 +326,6 @@
       document.head.appendChild(s);
     });
     return window[key];
-  }
-
-  function loadHtml2Canvas() {
-    if (window.html2canvas) return Promise.resolve(window.html2canvas);
-    return loadExternalScript('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js')
-      .then(function () {
-        if (!window.html2canvas) throw new Error('html2canvas tidak tersedia');
-        return window.html2canvas;
-      });
   }
 
   function loadJsPdf() {
@@ -358,28 +355,192 @@
     a.remove();
   }
 
-  function cardBackground(card) {
-    var bg = getComputedStyle(card).backgroundColor;
-    if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') {
-      return document.documentElement.getAttribute('data-theme') === 'dark' ? '#0f172a' : '#ffffff';
-    }
-    return bg;
+  function cleanText(value) {
+    return String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
   }
 
-  function captureCard(card) {
-    var actions = card.querySelector('.nms-mrtg-card__actions');
-    if (actions) actions.classList.add('is-exporting');
-    return loadHtml2Canvas().then(function (html2canvas) {
-      return html2canvas(card, {
-        scale: 2,
-        useCORS: true,
-        allowTaint: true,
-        backgroundColor: cardBackground(card),
-        logging: false
+  function cardExportMeta(card) {
+    var graph = card && card.__nmsMrtgGraph;
+    var title = cleanText((card.querySelector('.nms-mrtg-card__title') || {}).textContent)
+      || (graph ? interfaceName(graph) : 'MRTG');
+    var meta = cleanText((card.querySelector('.nms-mrtg-card__meta') || {}).textContent);
+    var stats = Array.prototype.map.call(card.querySelectorAll('.nms-mrtg-legend__row'), function (row) {
+      return cleanText(row.textContent);
+    }).filter(Boolean);
+    var rangeLabel = '';
+    if (graph && Array.isArray(graph.points) && graph.points.length) {
+      var first = graph.points[0].t;
+      var last = graph.points[graph.points.length - 1].t;
+      if (isFinite(first) && isFinite(last)) {
+        rangeLabel = formatTick(first) + ' – ' + formatTick(last, last - first);
+      }
+    }
+    return { title: title, meta: meta, stats: stats, rangeLabel: rangeLabel, graph: graph };
+  }
+
+  function wrapCanvasText(ctx, text, maxWidth) {
+    var words = String(text || '').split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    var lines = [];
+    var line = words[0];
+    for (var i = 1; i < words.length; i++) {
+      var trial = line + ' ' + words[i];
+      if (ctx.measureText(trial).width <= maxWidth) line = trial;
+      else {
+        lines.push(line);
+        line = words[i];
+      }
+    }
+    lines.push(line);
+    return lines;
+  }
+
+  function exportTheme() {
+    return { text: '#475569', grid: 'rgba(15, 23, 42, 0.10)' };
+  }
+
+  function waitTwoFrames() {
+    return new Promise(function (resolve) {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(resolve);
       });
-    }).finally(function () {
-      if (actions) actions.classList.remove('is-exporting');
     });
+  }
+
+  function renderChartImage(graph, axis, width, height) {
+    return loadChart().then(function () {
+      var host = document.createElement('div');
+      host.setAttribute('aria-hidden', 'true');
+      host.style.cssText = 'position:fixed;left:-10000px;top:0;width:' + width + 'px;height:' + height
+        + 'px;overflow:hidden;pointer-events:none;opacity:0;';
+      var canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      canvas.style.width = width + 'px';
+      canvas.style.height = height + 'px';
+      host.appendChild(canvas);
+      document.body.appendChild(host);
+
+      var chart = draw(canvas, graph, axis, {
+        theme: exportTheme(),
+        responsive: false,
+        tooltip: false,
+        devicePixelRatio: 2
+      });
+      if (!chart) {
+        host.remove();
+        throw new Error('Chart gagal digambar untuk ekspor');
+      }
+
+      return waitTwoFrames().then(function () {
+        var dataUrl = chart.toBase64Image('image/png', 1);
+        chart.destroy();
+        host.remove();
+        return { dataUrl: dataUrl, width: width, height: height };
+      });
+    });
+  }
+
+  function composeExportCanvas(meta, chartImage) {
+    var width = 1600;
+    var padX = 56;
+    var padTop = 48;
+    var padBottom = 48;
+    var chartW = width - padX * 2;
+    var chartH = Math.round(chartW * (chartImage.height / chartImage.width));
+    var measure = document.createElement('canvas').getContext('2d');
+    var contentW = width - padX * 2;
+    var y = padTop;
+
+    measure.font = '700 34px "Segoe UI", system-ui, sans-serif';
+    var titleLines = wrapCanvasText(measure, meta.title, contentW);
+    y += titleLines.length * 42;
+
+    var metaLines = [];
+    if (meta.meta) {
+      measure.font = '500 18px "Segoe UI", system-ui, sans-serif';
+      metaLines = wrapCanvasText(measure, meta.meta, contentW);
+      y += 10 + metaLines.length * 26;
+    }
+
+    if (meta.rangeLabel) y += 28;
+    y += 18;
+
+    measure.font = '500 17px "Segoe UI", system-ui, sans-serif';
+    var statsBlocks = meta.stats.map(function (line) {
+      return wrapCanvasText(measure, line, contentW);
+    });
+    statsBlocks.forEach(function (lines) {
+      y += lines.length * 24 + 8;
+    });
+
+    y += 20 + chartH + padBottom;
+
+    var canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = Math.ceil(y);
+    var ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    var cursor = padTop;
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '700 34px "Segoe UI", system-ui, sans-serif';
+    titleLines.forEach(function (line) {
+      ctx.fillText(line, padX, cursor + 30);
+      cursor += 42;
+    });
+
+    if (metaLines.length) {
+      cursor += 6;
+      ctx.fillStyle = '#64748b';
+      ctx.font = '500 18px "Segoe UI", system-ui, sans-serif';
+      metaLines.forEach(function (line) {
+        ctx.fillText(line, padX, cursor + 18);
+        cursor += 26;
+      });
+    }
+
+    if (meta.rangeLabel) {
+      cursor += 8;
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '500 15px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(meta.rangeLabel, padX, cursor + 14);
+      cursor += 28;
+    }
+
+    cursor += 14;
+    ctx.fillStyle = '#334155';
+    ctx.font = '500 17px "Segoe UI", system-ui, sans-serif';
+    statsBlocks.forEach(function (lines) {
+      lines.forEach(function (line) {
+        ctx.fillText(line, padX, cursor + 16);
+        cursor += 24;
+      });
+      cursor += 8;
+    });
+
+    cursor += 12;
+    var img = new Image();
+    return new Promise(function (resolve, reject) {
+      img.onload = function () {
+        ctx.drawImage(img, padX, cursor, chartW, chartH);
+        resolve(canvas);
+      };
+      img.onerror = function () { reject(new Error('Gagal memuat gambar chart')); };
+      img.src = chartImage.dataUrl;
+    });
+  }
+
+  function prepareExportPayload(card) {
+    var meta = cardExportMeta(card);
+    if (!meta.graph || !meta.graph.points || !meta.graph.points.length) {
+      return Promise.reject(new Error('Tidak ada data graph untuk diekspor'));
+    }
+    return renderChartImage(meta.graph, card.__nmsMrtgAxis || null, 1400, 520)
+      .then(function (chartImage) {
+        return { meta: meta, chartImage: chartImage };
+      });
   }
 
   function setExportBusy(btn, busy) {
@@ -389,10 +550,12 @@
   }
 
   function exportCardAsJpg(card, btn) {
-    var title = (card.querySelector('.nms-mrtg-card__title') || {}).textContent || 'mrtg';
+    var fallbackTitle = cleanText((card.querySelector('.nms-mrtg-card__title') || {}).textContent) || 'mrtg';
     setExportBusy(btn, true);
-    return captureCard(card).then(function (canvas) {
-      downloadDataUrl(canvas.toDataURL('image/jpeg', 0.92), fileSlug(title) + '-mrtg.jpg');
+    return prepareExportPayload(card).then(function (payload) {
+      return composeExportCanvas(payload.meta, payload.chartImage).then(function (canvas) {
+        downloadDataUrl(canvas.toDataURL('image/jpeg', 0.95), fileSlug(payload.meta.title || fallbackTitle) + '-mrtg.jpg');
+      });
     }).catch(function (err) {
       console.warn('[mrtg] export jpg:', err);
       window.alert('Gagal mengekspor JPG. Coba lagi.');
@@ -401,30 +564,67 @@
     });
   }
 
+  function pdfWriteWrapped(pdf, text, x, y, maxWidth, lineHeight) {
+    var lines = pdf.splitTextToSize(String(text || ''), maxWidth);
+    pdf.text(lines, x, y);
+    return y + lines.length * lineHeight;
+  }
+
   function exportCardAsPdf(card, btn) {
-    var title = (card.querySelector('.nms-mrtg-card__title') || {}).textContent || 'mrtg';
+    var fallbackTitle = cleanText((card.querySelector('.nms-mrtg-card__title') || {}).textContent) || 'mrtg';
     setExportBusy(btn, true);
-    return Promise.all([captureCard(card), loadJsPdf()]).then(function (parts) {
-      var canvas = parts[0];
+    return Promise.all([prepareExportPayload(card), loadJsPdf()]).then(function (parts) {
+      var payload = parts[0];
       var JsPDF = parts[1];
-      var img = canvas.toDataURL('image/jpeg', 0.92);
-      var pdf = new JsPDF({
-        orientation: canvas.width >= canvas.height ? 'landscape' : 'portrait',
-        unit: 'pt',
-        format: 'a4'
-      });
+      var meta = payload.meta;
+      var chartImage = payload.chartImage;
+      var pdf = new JsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
       var pageW = pdf.internal.pageSize.getWidth();
       var pageH = pdf.internal.pageSize.getHeight();
-      var margin = 28;
-      var maxW = pageW - margin * 2;
-      var maxH = pageH - margin * 2;
-      var ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
-      var drawW = canvas.width * ratio;
-      var drawH = canvas.height * ratio;
-      var x = (pageW - drawW) / 2;
-      var y = (pageH - drawH) / 2;
-      pdf.addImage(img, 'JPEG', x, y, drawW, drawH);
-      pdf.save(fileSlug(title) + '-mrtg.pdf');
+      var margin = 36;
+      var contentW = pageW - margin * 2;
+      var y = margin + 8;
+
+      pdf.setTextColor(15, 23, 42);
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(18);
+      y = pdfWriteWrapped(pdf, meta.title, margin, y, contentW, 22);
+      y += 6;
+
+      if (meta.meta) {
+        pdf.setTextColor(100, 116, 139);
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(11);
+        y = pdfWriteWrapped(pdf, meta.meta, margin, y, contentW, 15);
+        y += 4;
+      }
+
+      if (meta.rangeLabel) {
+        pdf.setTextColor(148, 163, 184);
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(9);
+        y = pdfWriteWrapped(pdf, meta.rangeLabel, margin, y, contentW, 12);
+        y += 6;
+      }
+
+      if (meta.stats.length) {
+        pdf.setTextColor(51, 65, 85);
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(10);
+        meta.stats.forEach(function (line) {
+          y = pdfWriteWrapped(pdf, line, margin, y, contentW, 13);
+          y += 2;
+        });
+        y += 8;
+      }
+
+      var chartMaxH = Math.max(120, pageH - y - margin);
+      var ratio = Math.min(contentW / chartImage.width, chartMaxH / chartImage.height);
+      var drawW = chartImage.width * ratio;
+      var drawH = chartImage.height * ratio;
+      var chartX = margin + (contentW - drawW) / 2;
+      pdf.addImage(chartImage.dataUrl, 'PNG', chartX, y, drawW, drawH);
+      pdf.save(fileSlug(meta.title || fallbackTitle) + '-mrtg.pdf');
     }).catch(function (err) {
       console.warn('[mrtg] export pdf:', err);
       window.alert('Gagal mengekspor PDF. Coba lagi.');
@@ -494,7 +694,7 @@
             ? '<div class="nms-mrtg-card__canvas"><canvas id="nmsMrtgCanvas-' + index + '"></canvas></div>'
             : '<div class="nms-mrtg-card__error">Belum ada histori pada rentang ini.</div>');
       var meta = cardMeta(graph, audience);
-      return '<div class="' + colClass + '"><div class="nms-mrtg-card' + (audience === 'management' ? ' nms-mrtg-card--management' : '') + '">'
+      return '<div class="' + colClass + '"><div class="nms-mrtg-card' + (audience === 'management' ? ' nms-mrtg-card--management' : '') + '" data-mrtg-card="' + index + '">'
         + '<div class="nms-mrtg-card__head"><div>'
         + '<div class="nms-mrtg-card__title">' + escapeHtml(cardTitle(graph, audience)) + '</div>'
         + (meta ? '<div class="nms-mrtg-card__meta">' + escapeHtml(meta) + '</div>' : '')
@@ -505,6 +705,12 @@
         + body
         + '</div></div>';
     }).join('');
+    Array.prototype.forEach.call(el.querySelectorAll('[data-mrtg-card]'), function (card) {
+      var index = Number(card.getAttribute('data-mrtg-card'));
+      if (!isFinite(index) || !graphs[index]) return;
+      card.__nmsMrtgGraph = graphs[index];
+      card.__nmsMrtgAxis = axis;
+    });
     var needsChart = graphs.some(function (g) { return !g.error && g.points && g.points.length; });
     if (!needsChart) return Promise.resolve();
     return loadChart().then(function () {

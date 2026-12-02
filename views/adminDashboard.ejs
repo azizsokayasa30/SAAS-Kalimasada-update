@@ -1026,7 +1026,7 @@ function sendWaReminderFromBtn(btn) {
         return loadScript('/js/dashboard-charts.js?v=20260921');
       })
       .catch(function (e) { console.warn('[dashboard] deferred charts:', e); });
-    loadScript('/js/nms-mrtg-charts.js?v=7')
+    loadScript('/js/nms-mrtg-charts.js?v=8')
       .then(function () { return loadScript('/js/dashboard-mrtg.js?v=2'); })
       .catch(function (e) { console.warn('[dashboard] mrtg:', e); });
   }

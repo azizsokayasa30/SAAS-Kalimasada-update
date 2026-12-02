@@ -151,6 +151,25 @@ function isSslReady(cfg) {
     return !!(cfg.ssl_enabled && getSslCertPaths(cfg).ok);
 }
 
+/** Shared TLS + HSTS directives for every HTTPS server block. */
+function buildSslServerDirectives(cfg) {
+    const sslCheck = getSslCertPaths(cfg);
+    const certPath = sslCheck.certPath || cfg.ssl_cert_path;
+    const keyPath = sslCheck.keyPath || cfg.ssl_key_path;
+    // Note: Let's Encrypt Gen Y (YR1) leaves OCSP AIA empty — skip stapling to avoid nginx warnings.
+    return [
+        `    ssl_certificate ${certPath};`,
+        `    ssl_certificate_key ${keyPath};`,
+        '    ssl_protocols TLSv1.2 TLSv1.3;',
+        '    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;',
+        '    ssl_prefer_server_ciphers off;',
+        '    ssl_session_cache shared:KMSSL:20m;',
+        '    ssl_session_timeout 1d;',
+        '    ssl_session_tickets off;',
+        '    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;',
+    ].join('\n');
+}
+
 function sanitizeSubdomainSlug(raw) {
     return String(raw || '')
         .toLowerCase()
@@ -296,15 +315,11 @@ function buildApexWebServerBlock(cfg, sslReady, upstreamName) {
 
     lines.push('# Website utama (apex domain) — bukan layanan billing/SaaS');
     if (sslReady) {
-        const sslCheck = getSslCertPaths(cfg);
         lines.push('server {');
         lines.push('    listen 443 ssl http2;');
         lines.push('    listen [::]:443 ssl http2;');
         lines.push(`    server_name ${apexNames};`);
-        lines.push(`    ssl_certificate ${sslCheck.certPath};`);
-        lines.push(`    ssl_certificate_key ${sslCheck.keyPath};`);
-        lines.push('    ssl_protocols TLSv1.2 TLSv1.3;');
-        lines.push('    ssl_prefer_server_ciphers on;');
+        lines.push(buildSslServerDirectives(cfg));
         lines.push(`    root ${webRoot};`);
         lines.push('    index index.html;');
         lines.push('');
@@ -417,15 +432,11 @@ function buildCustomProxyServerBlocks(cfg, proxies, sslReady) {
         const proxyOpts = preserveHost ? { preserveHost } : {};
 
         if (sslReady) {
-            const sslCheck = getSslCertPaths(cfg);
             lines.push('server {');
             lines.push('    listen 443 ssl http2;');
             lines.push('    listen [::]:443 ssl http2;');
             lines.push(`    server_name ${p.hostname};`);
-            lines.push(`    ssl_certificate ${sslCheck.certPath};`);
-            lines.push(`    ssl_certificate_key ${sslCheck.keyPath};`);
-            lines.push('    ssl_protocols TLSv1.2 TLSv1.3;');
-            lines.push('    ssl_prefer_server_ciphers on;');
+            lines.push(buildSslServerDirectives(cfg));
             lines.push('');
             lines.push(buildAcmeChallengeBlock());
             lines.push('');
@@ -509,15 +520,11 @@ function generateNginxConfig(cfg, tenantSubdomains) {
     }
 
     if (sslReady) {
-        const sslCheck = getSslCertPaths(cfg);
         lines.push('server {');
         lines.push('    listen 443 ssl http2;');
         lines.push('    listen [::]:443 ssl http2;');
         lines.push(`    server_name ${serverNames.join(' ')};`);
-        lines.push(`    ssl_certificate ${sslCheck.certPath};`);
-        lines.push(`    ssl_certificate_key ${sslCheck.keyPath};`);
-        lines.push('    ssl_protocols TLSv1.2 TLSv1.3;');
-        lines.push('    ssl_prefer_server_ciphers on;');
+        lines.push(buildSslServerDirectives(cfg));
         lines.push('');
         lines.push(buildAcmeChallengeBlock());
         lines.push('');
@@ -628,6 +635,7 @@ async function expandSslForSubdomains(cfg, mergedSubdomains) {
     const subs = [...new Set([
         ...(mergedSubdomains || []).filter((s) => s && s !== central),
         mobileApi,
+        'www',
         ...getCustomProxySslSubdomains(cfg),
     ].filter((s) => s && s !== central))];
     try {

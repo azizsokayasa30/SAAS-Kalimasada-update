@@ -47,8 +47,18 @@ const upload = multer({
     }
 });
 
-// GET: Halaman Setting RADIUS
+// GET: Halaman Setting RADIUS (+ daftar NAS clients)
 router.get('/radius', adminAuth, async (req, res) => {
+  let clients = [];
+  let clientsConfDiag = getRadiusClientsConfReadDiagnostics();
+  try {
+    clients = await parseClientsConfFromDB();
+    clientsConfDiag = getRadiusClientsConfReadDiagnostics();
+  } catch (clientsErr) {
+    logger.warn('Error loading RADIUS clients for /admin/radius:', clientsErr.message);
+    clients = [];
+  }
+
   try {
     const settings = await getRadiusConfig();
     
@@ -63,6 +73,8 @@ router.get('/radius', adminAuth, async (req, res) => {
     
     res.render('adminRadius', {
       settings,
+      clients,
+      clientsConfDiag,
       backups: canManageSharedRadius(req) ? (backups || []) : [],
       canManageSharedRadius: canManageSharedRadius(req),
       page: 'setting-radius',
@@ -89,6 +101,8 @@ router.get('/radius', adminAuth, async (req, res) => {
         radius_password: '',
         radius_database: 'radius'
       },
+      clients,
+      clientsConfDiag,
       backups: canManageSharedRadius(req) ? (backups || []) : [],
       canManageSharedRadius: canManageSharedRadius(req),
       page: 'setting-radius',
@@ -100,6 +114,15 @@ router.get('/radius', adminAuth, async (req, res) => {
 
 // POST: Simpan Setting RADIUS
 router.post('/radius', adminAuth, async (req, res) => {
+  const loadClientsForView = async () => {
+    try {
+      const clients = await parseClientsConfFromDB();
+      return { clients, clientsConfDiag: getRadiusClientsConfReadDiagnostics() };
+    } catch (_) {
+      return { clients: [], clientsConfDiag: getRadiusClientsConfReadDiagnostics() };
+    }
+  };
+
   try {
     const { radius_host, radius_user, radius_password, radius_database, user_auth_mode } = req.body;
 
@@ -117,6 +140,7 @@ router.post('/radius', adminAuth, async (req, res) => {
     });
 
     const settings = await getRadiusConfig();
+    const { clients, clientsConfDiag } = await loadClientsForView();
     
     // Get list of backups
     let backups = [];
@@ -129,6 +153,8 @@ router.post('/radius', adminAuth, async (req, res) => {
     
     res.render('adminRadius', {
       settings,
+      clients,
+      clientsConfDiag,
       backups: canManageSharedRadius(req) ? (backups || []) : [],
       canManageSharedRadius: canManageSharedRadius(req),
       page: 'setting-radius',
@@ -144,6 +170,7 @@ router.post('/radius', adminAuth, async (req, res) => {
       radius_password: '',
       radius_database: 'radius'
     }));
+    const { clients, clientsConfDiag } = await loadClientsForView();
     
     // Get list of backups
     let backups = [];
@@ -156,6 +183,8 @@ router.post('/radius', adminAuth, async (req, res) => {
 
     res.render('adminRadius', {
       settings,
+      clients,
+      clientsConfDiag,
       backups: canManageSharedRadius(req) ? (backups || []) : [],
       canManageSharedRadius: canManageSharedRadius(req),
       page: 'setting-radius',
@@ -632,32 +661,10 @@ router.post('/radius/sync-orphan-users', adminAuth, requireSharedRadiusAdmin, as
   }
 });
 
-// GET: Halaman Manage RADIUS Clients
-router.get('/radius/clients', adminAuth, async (req, res) => {
-  try {
-    const clients = await parseClientsConfFromDB();
-    const clientsConfDiag = getRadiusClientsConfReadDiagnostics();
-    const settings = await getRadiusConfig();
-    
-    res.render('adminRadiusClients', {
-      clients,
-      clientsConfDiag,
-      settings,
-      page: 'setting-radius-clients',
-      error: req.query.error || null,
-      success: req.query.success || null
-    });
-  } catch (error) {
-    logger.error('Error loading RADIUS clients:', error);
-    res.render('adminRadiusClients', {
-      clients: [],
-      clientsConfDiag: getRadiusClientsConfReadDiagnostics(),
-      settings: {},
-      page: 'setting-radius-clients',
-      error: 'Gagal memuat daftar clients: ' + error.message,
-      success: null
-    });
-  }
+// GET: Halaman Manage RADIUS Clients → digabung ke /admin/radius
+router.get('/radius/clients', adminAuth, (req, res) => {
+  const q = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+  res.redirect('/admin/radius' + q);
 });
 
 // GET: API - Get all clients
@@ -684,7 +691,7 @@ router.post('/radius/clients/add', adminAuth, async (req, res) => {
     }
 
     // Cek duplikat terhadap SEMUA client (bukan hanya milik tenant)
-    // Nama harus sudah valid (validateClient) — jangan normalisasi diam-diam
+    // Nama boleh sama antar NAS; yang wajib unik adalah IP
     const safeName = String(name).trim();
     if (!isValidClientName(safeName)) {
       return res.json({
@@ -693,10 +700,7 @@ router.post('/radius/clients/add', adminAuth, async (req, res) => {
       });
     }
     const allClients = await parseClientsConfFromDB({ all: true });
-    if (allClients.some(c => c.name === safeName)) {
-      return res.json({ success: false, message: 'Client dengan nama tersebut sudah ada' });
-    }
-    if (allClients.some(c => c.ipaddr === ipaddr.trim())) {
+    if (allClients.some(c => String(c.ipaddr || '').trim() === ipaddr.trim())) {
       return res.json({ success: false, message: 'Client dengan IP tersebut sudah ada' });
     }
 
@@ -735,10 +739,10 @@ router.post('/radius/clients/add', adminAuth, async (req, res) => {
   }
 });
 
-// POST: Update client
+// POST: Update client — unik per IP (nama shortname sering duplikat antar NAS)
 router.post('/radius/clients/edit', adminAuth, async (req, res) => {
   try {
-    const { oldName, name, ipaddr, secret, nas_type, require_message_authenticator, comment } = req.body;
+    const { oldName, oldIpaddr, name, ipaddr, secret, nas_type, require_message_authenticator, comment } = req.body;
     const tenantId = hasTenantContext() ? getTenantId() : null;
 
     // Validate
@@ -747,57 +751,75 @@ router.post('/radius/clients/edit', adminAuth, async (req, res) => {
       return res.json({ success: false, message: validation.errors.join(', ') });
     }
 
+    const lookupIp = String(oldIpaddr || '').trim();
+    if (!lookupIp) {
+      return res.json({
+        success: false,
+        message: 'IP NAS lama diperlukan. Edit ulang dari daftar (jangan hanya pakai nama — nama bisa duplikat).'
+      });
+    }
+
     const allClients = await parseClientsConfFromDB({ all: true });
-    const clientIndex = allClients.findIndex(c => c.name === oldName);
+    const clientIndex = allClients.findIndex((c) => String(c.ipaddr || '').trim() === lookupIp);
     if (clientIndex === -1) {
-      return res.json({ success: false, message: 'Client tidak ditemukan' });
+      return res.json({ success: false, message: 'Client tidak ditemukan (IP: ' + lookupIp + ')' });
     }
     if (tenantId != null && !clientBelongsToTenant(allClients[clientIndex], tenantId)) {
       return res.json({ success: false, message: 'Client bukan milik tenant ini' });
     }
 
     const safeName = String(name).trim();
+    const newIp = String(ipaddr).trim();
     if (!isValidClientName(safeName)) {
       return res.json({
         success: false,
         message: validateClient({ name, ipaddr, secret }).errors.join(', ')
       });
     }
-    if (safeName !== oldName && allClients.some(c => c.name === safeName && c.name !== oldName)) {
-      return res.json({ success: false, message: 'Client dengan nama tersebut sudah ada' });
-    }
-    if (ipaddr !== allClients[clientIndex].ipaddr && allClients.some(c => c.ipaddr === ipaddr.trim() && c.name !== oldName)) {
+    // Nama boleh sama antar NAS berbeda IP — hanya IP yang wajib unik
+    if (newIp !== lookupIp && allClients.some((c) => String(c.ipaddr || '').trim() === newIp)) {
       return res.json({ success: false, message: 'Client dengan IP tersebut sudah ada' });
     }
 
-    const tenantClients = allClients
-      .filter((c) => (tenantId == null ? true : clientBelongsToTenant(c, tenantId)))
-      .map((c) => {
-        if (c.name !== oldName) return c;
-        return {
-          name: safeName,
-          ipaddr: ipaddr.trim(),
-          secret: secret.trim(),
-          nas_type: nas_type || 'other',
-          require_message_authenticator: require_message_authenticator || 'no',
-          comment: comment || null,
-          tenant_id: tenantId != null ? tenantId : c.tenant_id
-        };
-      });
+    const applyUpdate = (c) => {
+      if (String(c.ipaddr || '').trim() !== lookupIp) return c;
+      return {
+        name: safeName,
+        ipaddr: newIp,
+        secret: secret.trim(),
+        nas_type: nas_type || 'other',
+        require_message_authenticator: require_message_authenticator || 'no',
+        comment: comment || null,
+        tenant_id: tenantId != null ? tenantId : c.tenant_id
+      };
+    };
 
-    const saveResult = tenantId != null
-      ? await writeTenantClientsConfToDB(tenantClients, tenantId)
-      : await writeClientsConfToDB(tenantClients);
+    let saveResult;
+    let updatedClient;
+    if (tenantId != null) {
+      const tenantClients = allClients
+        .filter((c) => clientBelongsToTenant(c, tenantId))
+        .map(applyUpdate);
+      saveResult = await writeTenantClientsConfToDB(tenantClients, tenantId);
+      updatedClient = tenantClients.find((c) => String(c.ipaddr || '').trim() === newIp);
+    } else {
+      const nextAll = allClients.map(applyUpdate);
+      saveResult = await writeClientsConfToDB(nextAll);
+      updatedClient = nextAll.find((c) => String(c.ipaddr || '').trim() === newIp);
+    }
     const restartResult = restartFreeRADIUS();
 
     let message = 'Client berhasil diupdate';
     if (restartResult.success) message += ' dan FreeRADIUS berhasil direstart';
     if (saveResult.warning) message += '. ' + saveResult.warning;
+    if (oldName && oldName !== safeName) {
+      message += ` (nama: ${oldName} → ${safeName})`;
+    }
 
     res.json({
       success: true,
       message,
-      client: tenantClients.find((c) => c.name === name.trim()),
+      client: updatedClient,
       restart: restartResult,
       save: saveResult
     });
@@ -807,41 +829,69 @@ router.post('/radius/clients/edit', adminAuth, async (req, res) => {
   }
 });
 
-// POST: Delete client
+// POST: Delete client — WAJIB by IP + password (hapus by nama berbahaya karena shortname sering duplikat)
 router.post('/radius/clients/delete', adminAuth, async (req, res) => {
   try {
-    const { name } = req.body;
+    const { name, ipaddr, confirm_password, password } = req.body || {};
     const tenantId = hasTenantContext() ? getTenantId() : null;
+    const targetIp = String(ipaddr || '').trim();
 
-    if (!name) {
-      return res.json({ success: false, message: 'Client name diperlukan' });
+    const { verifySuperAdminPassword } = require('../utils/adminPassword');
+    const confirmPwd = confirm_password != null ? confirm_password : password;
+    if (!(await verifySuperAdminPassword(confirmPwd, req))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Password admin salah. Penghapusan NAS dibatalkan.'
+      });
+    }
+
+    if (!targetIp) {
+      return res.json({
+        success: false,
+        message: 'IP address NAS wajib untuk menghapus. Hapus berdasarkan nama saja tidak diizinkan (bisa menghapus banyak NAS sekaligus).'
+      });
     }
 
     const allClients = await parseClientsConfFromDB({ all: true });
-    const target = allClients.find(c => c.name === name);
-    if (!target) {
-      return res.json({ success: false, message: 'Client tidak ditemukan' });
+    const matches = allClients.filter((c) => String(c.ipaddr || '').trim() === targetIp);
+    if (matches.length === 0) {
+      return res.json({ success: false, message: 'Client tidak ditemukan (IP: ' + targetIp + ')' });
     }
+    if (matches.length > 1) {
+      logger.warn(`[RADIUS] Duplikat IP ${targetIp} di daftar clients (${matches.length}) — hapus semua yang match IP ini`);
+    }
+
+    const target = matches[0];
     if (tenantId != null && !clientBelongsToTenant(target, tenantId)) {
       return res.json({ success: false, message: 'Client bukan milik tenant ini' });
     }
+    if (name && String(target.name) !== String(name) && matches.every((c) => String(c.name) !== String(name))) {
+      return res.json({
+        success: false,
+        message: `IP ${targetIp} tidak cocok dengan nama "${name}" (ditemukan: ${target.name})`
+      });
+    }
 
-    const tenantClients = allClients
-      .filter((c) => (tenantId == null ? true : clientBelongsToTenant(c, tenantId)))
-      .filter((c) => c.name !== name);
-
-    const saveResult = tenantId != null
-      ? await writeTenantClientsConfToDB(tenantClients, tenantId)
-      : await writeClientsConfToDB(tenantClients);
+    let saveResult;
+    if (tenantId != null) {
+      const tenantClients = allClients
+        .filter((c) => clientBelongsToTenant(c, tenantId))
+        .filter((c) => String(c.ipaddr || '').trim() !== targetIp);
+      saveResult = await writeTenantClientsConfToDB(tenantClients, tenantId);
+    } else {
+      const remaining = allClients.filter((c) => String(c.ipaddr || '').trim() !== targetIp);
+      saveResult = await writeClientsConfToDB(remaining);
+    }
     const restartResult = restartFreeRADIUS();
 
-    let message = 'Client berhasil dihapus';
+    let message = `Client "${target.name}" (${targetIp}) berhasil dihapus`;
     if (restartResult.success) message += ' dan FreeRADIUS berhasil direstart';
     if (saveResult.warning) message += '. ' + saveResult.warning;
 
     res.json({
       success: true,
       message,
+      deleted: { name: target.name, ipaddr: targetIp },
       restart: restartResult,
       save: saveResult
     });

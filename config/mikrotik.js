@@ -9096,12 +9096,21 @@ async function getPPPoEProfilesRadius(options = {}) {
                         pool.sort((a, b) => String(a).localeCompare(String(b)));
                         return pool[0];
                     }
-                    // 3) Utamakan groupname ber-prefix t{tid}_ (sesuai halaman paket)
+                    // 3) Utamakan groupname ber-prefix t{tid}_ sekali (hindari t22_t22_…)
                     const prefixed = candidates.filter((c) =>
                         normLogical(c).startsWith(prefix)
                     );
                     const pool = prefixed.length ? prefixed : candidates;
-                    pool.sort((a, b) => String(a).localeCompare(String(b)));
+                    const stackScore = (c) => {
+                        const n = normLogical(c);
+                        const m = n.match(new RegExp(`^(?:t${tid}_)+`, 'i'));
+                        return m ? m[0].split('_').filter(Boolean).length : 99;
+                    };
+                    pool.sort((a, b) => {
+                        const ds = stackScore(a) - stackScore(b);
+                        if (ds) return ds;
+                        return String(a).localeCompare(String(b));
+                    });
                     return pool[0];
                 };
 
@@ -9590,7 +9599,8 @@ async function addPPPoEProfileRadius(profileData) {
                 return { success: false, message: `Profile dengan nama "${groupname}" sudah ada di database RADIUS` };
             }
             const tid = getTenantId();
-            const privateName = normProfile(`t${tid}_${requestedName}`);
+            const { withTenantProfilePrefix } = require('../utils/tenantPppoeProfileOwnership');
+            const privateName = normProfile(withTenantProfilePrefix(tid, requestedName));
             if (privateName === groupname) {
                 await conn.end();
                 return { success: false, message: `Profile dengan nama "${groupname}" sudah ada di database RADIUS` };
@@ -9915,11 +9925,12 @@ async function editPPPoEProfileRadius(profileData) {
                     return { success: false, message: `Profile dengan nama ${newGroupname} sudah ada` };
                 }
                 const tid = getTenantId();
-                const privateName = normProfile(`t${tid}_${requestedNewName}`);
                 const {
                     claimTenantPppoeProfile,
-                    releaseTenantPppoeProfile
+                    releaseTenantPppoeProfile,
+                    withTenantProfilePrefix
                 } = require('../utils/tenantPppoeProfileOwnership');
+                const privateName = normProfile(withTenantProfilePrefix(tid, requestedNewName));
 
                 const revertOwnershipToOld = async (claimedName) => {
                     if (!claimedName || claimedName === oldGroupname) return;

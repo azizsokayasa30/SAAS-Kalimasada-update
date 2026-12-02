@@ -386,7 +386,7 @@ async function migrateTenantPppoeProfilesOnce() {
                 for (const [tenantId] of ranked) {
                     if (tenantId === ownerId) continue;
 
-                    const privateName = `t${tenantId}_${groupname}`;
+                    const privateName = withTenantProfilePrefix(tenantId, groupname);
                     const already = await dbGet(
                         db,
                         `SELECT id FROM ${TABLE} WHERE LOWER(TRIM(groupname)) = ? LIMIT 1`,
@@ -775,15 +775,49 @@ async function getTenantAllowedPppoeProfileSet() {
     return new Set(names.map(normalizeGroupname).filter(Boolean));
 }
 
+/**
+ * Buang semua prefix t{tenantId}_ yang bertumpuk (t22_t22_profil_… → profil_…).
+ * Juga buang prefix tenant lain sekali di awal jika ada (t9_profil → profil) saat
+ * caller meminta strip untuk tenant target (dipakai canonicalisasi).
+ */
 function stripTenantProfilePrefix(groupname, tenantId) {
-    const name = normalizeGroupname(groupname);
+    let name = normalizeGroupname(groupname);
     const tid = tenantId != null ? parseInt(tenantId, 10) : null;
-    if (!name || !tid) return name;
-    const prefix = `t${tid}_`;
-    if (name.startsWith(prefix) && name.length > prefix.length) {
-        return name.slice(prefix.length);
+    if (!name) return name;
+
+    // Buang prefix tenant manapun yang bertumpuk (t22_t22_… / t9_t9_…)
+    let guard = 0;
+    while (guard++ < 16) {
+        const m = name.match(/^t(\d+)_(.+)$/);
+        if (!m) break;
+        const next = m[2];
+        // Hanya lanjut strip jika sisa masih ber-prefix tenant (bertumpuk)
+        // ATAU prefix-nya milik tenant yang diminta
+        if (tid && Number(m[1]) === Number(tid)) {
+            name = next;
+            continue;
+        }
+        if (/^t\d+_/.test(next)) {
+            name = next;
+            continue;
+        }
+        // Prefix tenant lain sekali (untuk remap ke tenant saat ini)
+        if (tid && Number(m[1]) !== Number(tid)) {
+            name = next;
+        }
+        break;
     }
     return name;
+}
+
+/** Prefiks t{tid}_ sekali saja — tidak pernah menumpuk. */
+function withTenantProfilePrefix(tenantId, groupname) {
+    const tid = tenantId != null ? parseInt(tenantId, 10) : null;
+    const logical = stripTenantProfilePrefix(groupname, tid);
+    if (!logical) return logical;
+    if (!tid || !Number.isFinite(tid) || tid <= 0) return logical;
+    if (SYSTEM_PROFILES.has(logical)) return logical;
+    return normalizeGroupname(`t${tid}_${logical}`);
 }
 
 async function claimTenantPppoeProfile(groupname, tenantId = null) {
@@ -819,14 +853,32 @@ async function claimTenantPppoeProfile(groupname, tenantId = null) {
         [name, tid]
     );
 
+    // Rapikan nama yang sudah bertumpuk (t22_t22_…) sebelum klaim
+    const unstacked = withTenantProfilePrefix(tid, name);
+    if (unstacked && unstacked !== name) {
+        const ownedUnstacked = await dbGet(
+            db,
+            `SELECT id FROM ${TABLE} WHERE tenant_id = ? AND LOWER(TRIM(groupname)) = ? LIMIT 1`,
+            [tid, unstacked]
+        );
+        if (ownedUnstacked) {
+            return {
+                success: true,
+                alreadyOwned: true,
+                groupname: unstacked,
+                isolated: true,
+                logicalName: stripTenantProfilePrefix(name, tid)
+            };
+        }
+    }
+
     let claimName = name;
     let isolated = false;
     if (ownedByOther) {
-        claimName = normalizeGroupname(`t${tid}_${name}`);
-        isolated = true;
-        if (claimName === name) {
+        claimName = withTenantProfilePrefix(tid, name);
+        isolated = claimName !== name;
+        if (!isolated) {
             // Nama sudah ber-prefix tenant ini — klaim apa adanya
-            isolated = false;
         } else {
             const alreadyPrivate = await dbGet(
                 db,
@@ -839,10 +891,14 @@ async function claimTenantPppoeProfile(groupname, tenantId = null) {
                     alreadyOwned: true,
                     groupname: claimName,
                     isolated: true,
-                    logicalName: name
+                    logicalName: stripTenantProfilePrefix(name, tid)
                 };
             }
         }
+    } else if (unstacked && unstacked !== name) {
+        // Nama fisik bertumpuk milik kita sendiri → klaim bentuk canonical
+        claimName = unstacked;
+        isolated = true;
     }
 
     try {
@@ -861,15 +917,16 @@ async function claimTenantPppoeProfile(groupname, tenantId = null) {
                     alreadyOwned: true,
                     groupname: claimName,
                     isolated,
-                    logicalName: isolated ? name : undefined
+                    logicalName: isolated ? stripTenantProfilePrefix(name, tid) : undefined
                 };
             }
-            // Race / sisa unique global: isolasi ke nama privat
+            // Race / sisa unique global: isolasi ke nama privat (tanpa menumpuk)
             if (!isolated) {
-                return claimTenantPppoeProfile(`t${tid}_${name}`, tid).then((r) => ({
+                const privateOnce = withTenantProfilePrefix(tid, name);
+                return claimTenantPppoeProfile(privateOnce, tid).then((r) => ({
                     ...r,
                     isolated: true,
-                    logicalName: name
+                    logicalName: stripTenantProfilePrefix(name, tid)
                 }));
             }
         }
@@ -947,7 +1004,7 @@ async function renameTenantPppoeProfile(oldName, newName, tenantId = null) {
         }
 
         // Bentuk terisolasi sudah ada (profil lain) → juga display-only
-        const privateName = normalizeGroupname(`t${tid}_${newG}`);
+        const privateName = withTenantProfilePrefix(tid, newG);
         if (privateName !== newG && privateName !== oldG) {
             const existingPrivate = await dbGet(
                 db,
@@ -1095,7 +1152,7 @@ async function ensureExclusivePppoeProfileForTenant(groupname, tenantId = null) 
         }
     }
 
-    const privateName = normalizeGroupname(`t${tid}_${name}`);
+    const privateName = withTenantProfilePrefix(tid, name);
     if (privateName === name) {
         const claim = await claimTenantPppoeProfile(name, tid);
         return { groupname: claim.groupname || name, cloned: false };
@@ -1201,17 +1258,9 @@ function toCanonicalTenantPppoeProfile(tenantId, profileName, speedHint = null) 
         return sp ? `${prefix}profil_${sp}_mbps` : null;
     }
 
-    // Sudah canonical milik tenant ini
-    if (norm.startsWith(prefix)) {
-        const restOwn = norm.slice(prefix.length);
-        if (restOwn === 'gratis' || restOwn === 'free') return `${prefix}gratis`;
-        const spOwn = extractSpeedMbps(restOwn);
-        if (spOwn) return `${prefix}profil_${spOwn}_mbps`;
-        return norm;
-    }
-
-    // Buang prefix tenant lain / prefix generik
-    let rest = norm.replace(/^t\d+_/, '');
+    // Selalu buang prefix bertumpuk dulu (t22_t22_profil_50_mbps → profil_50_mbps)
+    const rest = stripTenantProfilePrefix(norm, tid);
+    if (!rest) return null;
     if (rest === 'gratis' || rest === 'free') return `${prefix}gratis`;
 
     const sp =
@@ -1494,33 +1543,43 @@ async function syncCanonicalPppoeProfileDisplayNames(options = {}) {
     try {
         await ensureTenantPppoeProfilesTable();
         const db = getBillingDb();
-        const junk = await dbAll(
+        const ownershipRows = await dbAll(
             db,
             onlyTid
                 ? `SELECT id, tenant_id, groupname FROM ${TABLE}
                    WHERE tenant_id = ?
-                     AND LOWER(TRIM(groupname)) NOT IN ('isolir', 'default')
-                     AND groupname NOT LIKE 't' || tenant_id || '_%'`
+                     AND LOWER(TRIM(groupname)) NOT IN ('isolir', 'default')`
                 : `SELECT id, tenant_id, groupname FROM ${TABLE}
-                   WHERE LOWER(TRIM(groupname)) NOT IN ('isolir', 'default')
-                     AND groupname NOT LIKE 't' || tenant_id || '_%'`
-            ,
+                   WHERE LOWER(TRIM(groupname)) NOT IN ('isolir', 'default')`,
             onlyTid ? [onlyTid] : []
         );
-        for (const row of junk || []) {
+        for (const row of ownershipRows || []) {
             const tid = parseInt(row.tenant_id, 10);
+            const gn = normalizeGroupname(row.groupname);
             const canonical = toCanonicalTenantPppoeProfile(tid, row.groupname, null);
-            // Hanya klaim ulang jika hasilnya profil/speed atau gratis (hindari t10_test, t10_100, dll.)
             const looksCanonical =
                 canonical &&
                 (/^t\d+_profil_\d+_mbps$/i.test(canonical) || /^t\d+_gratis$/i.test(canonical));
-            if (looksCanonical && canonical !== normalizeGroupname(row.groupname)) {
+            const isStacked = /^t(\d+)_(t\1_)+/i.test(gn);
+            const missingOwnPrefix = !gn.startsWith(`t${tid}_`);
+            const needsCleanup =
+                missingOwnPrefix ||
+                isStacked ||
+                (looksCanonical && canonical !== gn);
+
+            if (!needsCleanup) continue;
+
+            if (looksCanonical) {
                 try {
                     await claimTenantPppoeProfile(canonical, tid);
                 } catch (_) {
                     /* ignore */
                 }
             }
+
+            // Jangan hapus baris yang sudah tepat canonical
+            if (canonical && gn === canonical) continue;
+
             await dbRun(db, `DELETE FROM ${TABLE} WHERE id = ?`, [row.id]);
             ownershipCleaned++;
             logger.info(
@@ -1862,6 +1921,7 @@ module.exports = {
     remountTenantRadusergroupOnRename,
     normalizeGroupname,
     stripTenantProfilePrefix,
+    withTenantProfilePrefix,
     extractSpeedMbps,
     toCanonicalTenantPppoeProfile,
     standardizeTenantPppoeProfileNames,

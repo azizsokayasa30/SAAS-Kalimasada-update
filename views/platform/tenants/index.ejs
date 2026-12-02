@@ -165,15 +165,24 @@ tenants.forEach(function(t) {
     </div>
     <div class="table-responsive">
       <table class="table table-hover align-middle mb-0 km-tl-table km-tenant-table km-recap-table">
+        <colgroup>
+          <col class="km-tl-w-tenant">
+          <col class="km-tl-w-pelanggan">
+          <col class="km-tl-w-money">
+          <col class="km-tl-w-money">
+          <col class="km-tl-w-money">
+          <col class="km-tl-w-money">
+          <col class="km-tl-w-aksi">
+        </colgroup>
         <thead>
           <tr>
             <th class="km-tl-col-tenant">Tenant</th>
             <th class="km-tl-col-pelanggan">Pelanggan</th>
             <th class="text-end km-col-rail-start">Total Tagihan</th>
-            <th class="text-end">Belum Lunas</th>
-            <th class="text-end">Lunas</th>
-            <th class="text-end">Isolir</th>
-            <th class="text-end km-tenant-table__actions-col"><span class="visually-hidden">Aksi</span></th>
+            <th class="text-end km-col-rail">Belum Lunas</th>
+            <th class="text-end km-col-rail">Lunas</th>
+            <th class="text-end km-col-rail">Isolir</th>
+            <th class="text-center km-tenant-table__actions-col km-col-rail">Aksi</th>
           </tr>
         </thead>
         <tbody>
@@ -195,8 +204,9 @@ tenants.forEach(function(t) {
           <% tenants.forEach(function(t) {
             const c = t.usage.customers || {};
             const inv = t.usage.invoices || {};
-            const searchBlob = [t.id, t.name, t.subdomain, t.owner_name, t.owner_email].filter(Boolean).join(' ').toLowerCase();
-            const ownerLabel = t.owner_name || t.owner_email || '';
+            const searchBlob = [t.id, t.name, t.subdomain, t.owner_name, t.owner_email, t.owner_phone].filter(Boolean).join(' ').toLowerCase();
+            const ownerPhone = String(t.owner_phone || '').trim();
+            const ownerEmail = String(t.owner_email || '').trim();
           %>
             <tr class="tenant-data-row" data-search="<%= searchBlob.replace(/"/g, '&quot;') %>">
               <td class="km-tl-col-tenant">
@@ -204,9 +214,23 @@ tenants.forEach(function(t) {
                   <span class="km-tl-tenant__avatar"><%= String(t.name || '?').trim().charAt(0).toUpperCase() %></span>
                   <div class="km-tl-tenant__meta">
                     <a href="/management/tenants/<%= t.id %>" class="km-tl-tenant__name"><%= t.name %></a>
-                    <div class="km-tl-tenant__sub">
-                      <span>#<%= t.id %></span><% if (ownerLabel) { %><span class="km-tl-tenant__owner"><%= ownerLabel %></span><% } %>
-                    </div>
+                    <div class="km-tl-tenant__id">#<%= t.id %></div>
+                    <% if (ownerPhone || ownerEmail) { %>
+                      <div class="km-tl-tenant__contacts">
+                        <% if (ownerPhone) { %>
+                          <div class="km-tl-tenant__contact">
+                            <span class="km-tl-tenant__contact-label">NO HP</span>
+                            <span class="km-tl-tenant__contact-value"><%= ownerPhone %></span>
+                          </div>
+                        <% } %>
+                        <% if (ownerEmail) { %>
+                          <div class="km-tl-tenant__contact">
+                            <span class="km-tl-tenant__contact-label">Email</span>
+                            <span class="km-tl-tenant__contact-value" title="<%= ownerEmail %>"><%= ownerEmail %></span>
+                          </div>
+                        <% } %>
+                      </div>
+                    <% } %>
                   </div>
                 </div>
               </td>
@@ -222,10 +246,10 @@ tenants.forEach(function(t) {
                 </div>
               </td>
               <td class="km-metric-cell km-metric-cell--money km-col-rail-start"><%= formatRupiah(inv.total) %></td>
-              <td class="km-metric-cell km-metric-cell--money km-metric-cell--warning"><%= formatRupiah(inv.unpaid) %></td>
-              <td class="km-metric-cell km-metric-cell--money km-metric-cell--success"><%= formatRupiah(inv.paid) %></td>
-              <td class="km-metric-cell km-metric-cell--money km-metric-cell--danger" title="Tagihan belum lunas milik pelanggan isolir / suspended"><%= formatRupiah(inv.isolir) %></td>
-              <td class="text-end text-nowrap km-tenant-table__actions-cell">
+              <td class="km-metric-cell km-metric-cell--money km-metric-cell--warning km-col-rail"><%= formatRupiah(inv.unpaid) %></td>
+              <td class="km-metric-cell km-metric-cell--money km-metric-cell--success km-col-rail"><%= formatRupiah(inv.paid) %></td>
+              <td class="km-metric-cell km-metric-cell--money km-metric-cell--danger km-col-rail" title="Tagihan belum lunas milik pelanggan isolir / suspended"><%= formatRupiah(inv.isolir) %></td>
+              <td class="text-center text-nowrap km-tenant-table__actions-cell">
                 <div class="dropdown km-tl-action-dd">
                   <button type="button"
                     class="km-tl-action-menu-btn"
@@ -235,7 +259,7 @@ tenants.forEach(function(t) {
                     aria-expanded="false"
                     title="Aksi"
                     aria-label="Aksi tenant <%= t.name %>">
-                    <i class="bi bi-three-dots-vertical"></i>
+                    <i class="bi bi-three-dots-vertical" aria-hidden="true"></i>
                   </button>
                   <ul class="dropdown-menu dropdown-menu-end">
                     <li><a class="dropdown-item" href="/management/tenants/<%= t.id %>"><i class="bi bi-eye"></i> Detail</a></li>
@@ -262,9 +286,9 @@ tenants.forEach(function(t) {
             <tr class="km-recap-table__summary">
               <td colspan="2">Summary</td>
               <td class="km-metric-cell km-metric-cell--money km-col-rail-start"><%= formatRupiah(summary.invoices.total) %></td>
-              <td class="km-metric-cell km-metric-cell--money km-metric-cell--warning"><%= formatRupiah(summary.invoices.unpaid) %></td>
-              <td class="km-metric-cell km-metric-cell--money km-metric-cell--success"><%= formatRupiah(summary.invoices.paid) %></td>
-              <td class="km-metric-cell km-metric-cell--money km-metric-cell--danger"><%= formatRupiah(summary.invoices.isolir) %></td>
+              <td class="km-metric-cell km-metric-cell--money km-metric-cell--warning km-col-rail"><%= formatRupiah(summary.invoices.unpaid) %></td>
+              <td class="km-metric-cell km-metric-cell--money km-metric-cell--success km-col-rail"><%= formatRupiah(summary.invoices.paid) %></td>
+              <td class="km-metric-cell km-metric-cell--money km-metric-cell--danger km-col-rail"><%= formatRupiah(summary.invoices.isolir) %></td>
               <td class="km-tenant-table__actions-cell"></td>
             </tr>
           </tfoot>

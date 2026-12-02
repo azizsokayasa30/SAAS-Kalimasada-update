@@ -702,24 +702,56 @@ async function syncMirroredCustomer(masterCustomerId) {
     return { synced: true, masterCustomerId: mirror.id };
 }
 
+/** Cursor batch: jangan sync 4k+ mirror sekaligus setiap 15 menit (penyebab SQLITE_BUSY). */
+const MASTER_COPY_SYNC_BATCH = 200;
+const MASTER_COPY_SYNC_PAUSE_MS = 40;
+let masterCopySyncCursor = 0;
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isSqliteBusy(err) {
+    const msg = String(err && err.message ? err.message : err || '');
+    return err?.code === 'SQLITE_BUSY' || /SQLITE_BUSY|database is locked/i.test(msg);
+}
+
 async function syncAllMirroredCustomers() {
     await ensureMasterMirrorSchema();
     const master = await tenantStore.getMasterTenant();
-    if (!master) return { synced: 0 };
+    if (!master) return { synced: 0, total: 0, processed: 0 };
     const rows = await dbAll(
-        `SELECT id FROM customers WHERE tenant_id = ? AND master_origin = 'copied'`,
+        `SELECT id FROM customers WHERE tenant_id = ? AND master_origin = 'copied' ORDER BY id`,
         [master.id]
     );
-    let synced = 0;
-    for (const row of rows) {
-        try {
-            const result = await syncMirroredCustomer(row.id);
-            if (result?.synced) synced += 1;
-        } catch (err) {
-            console.warn(`[masterCopy] sync customer #${row.id}:`, err.message);
-        }
+    if (!rows.length) {
+        masterCopySyncCursor = 0;
+        return { synced: 0, total: 0, processed: 0 };
     }
-    return { synced, total: rows.length };
+    if (masterCopySyncCursor >= rows.length) masterCopySyncCursor = 0;
+    const slice = rows.slice(masterCopySyncCursor, masterCopySyncCursor + MASTER_COPY_SYNC_BATCH);
+    let synced = 0;
+    for (const row of slice) {
+        let ok = false;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                const result = await syncMirroredCustomer(row.id);
+                if (result?.synced) synced += 1;
+                ok = true;
+                break;
+            } catch (err) {
+                if (isSqliteBusy(err) && attempt < 2) {
+                    await sleep(150 * (attempt + 1));
+                    continue;
+                }
+                console.warn(`[masterCopy] sync customer #${row.id}:`, err.message);
+                break;
+            }
+        }
+        if (ok) await sleep(MASTER_COPY_SYNC_PAUSE_MS);
+    }
+    masterCopySyncCursor += slice.length;
+    return { synced, total: rows.length, processed: slice.length };
 }
 
 async function maybeSyncOnMasterView(customerOrId) {

@@ -169,15 +169,24 @@ const num = function (n) { return (Number(n) || 0).toLocaleString('id-ID'); };
     </div>
     <div class="table-responsive">
       <table class="table table-hover align-middle mb-0 km-tl-table km-tenant-table km-recap-table">
+        <colgroup>
+          <col class="km-tl-w-tenant">
+          <col class="km-tl-w-pelanggan">
+          <col class="km-tl-w-money">
+          <col class="km-tl-w-money">
+          <col class="km-tl-w-money">
+          <col class="km-tl-w-money">
+          <col class="km-tl-w-aksi">
+        </colgroup>
         <thead>
           <tr>
             <th class="km-tl-col-tenant">Tenant Child</th>
             <th class="km-tl-col-pelanggan">Pelanggan</th>
             <th class="text-end km-col-rail-start">Total Tagihan</th>
-            <th class="text-end">Belum Lunas</th>
-            <th class="text-end">Lunas</th>
-            <th class="text-end">Isolir</th>
-            <th class="text-end km-tenant-table__actions-col km-tenant-table__actions-col--pick"><span class="visually-hidden">Aksi</span></th>
+            <th class="text-end km-col-rail">Belum Lunas</th>
+            <th class="text-end km-col-rail">Lunas</th>
+            <th class="text-end km-col-rail">Isolir</th>
+            <th class="text-center km-tenant-table__actions-col km-tenant-table__actions-col--pick km-col-rail">Aksi</th>
           </tr>
         </thead>
         <tbody>
@@ -198,8 +207,10 @@ const num = function (n) { return (Number(n) || 0).toLocaleString('id-ID'); };
           <% children.forEach(function(t) {
             const c = t.usage.customers || {};
             const inv = t.usage.invoices || {};
-            const searchBlob = [t.id, t.name, t.subdomain, t.owner_name, t.owner_email].filter(Boolean).join(' ').toLowerCase();
+            const searchBlob = [t.id, t.name, t.subdomain, t.owner_name, t.owner_email, t.owner_phone].filter(Boolean).join(' ').toLowerCase();
             const pickUrl = '/management/master-tenant/children/' + t.id + '?month=' + selectedMonth + '&year=' + selectedYear;
+            const ownerPhone = String(t.owner_phone || '').trim();
+            const ownerEmail = String(t.owner_email || '').trim();
           %>
             <tr class="child-data-row" data-search="<%= searchBlob.replace(/"/g, '&quot;') %>">
               <td class="km-tl-col-tenant">
@@ -207,7 +218,23 @@ const num = function (n) { return (Number(n) || 0).toLocaleString('id-ID'); };
                   <span class="km-tl-tenant__avatar"><%= String(t.name || '?').trim().charAt(0).toUpperCase() %></span>
                   <div class="km-tl-tenant__meta">
                     <a href="<%= pickUrl %>" class="km-tl-tenant__name"><%= t.name %></a>
-                    <div class="km-tl-tenant__sub">#<%= t.id %><% if (t.owner_name || t.owner_email) { %> · <%= t.owner_name || t.owner_email %><% } %></div>
+                    <div class="km-tl-tenant__id">#<%= t.id %></div>
+                    <% if (ownerPhone || ownerEmail) { %>
+                      <div class="km-tl-tenant__contacts">
+                        <% if (ownerPhone) { %>
+                          <div class="km-tl-tenant__contact">
+                            <span class="km-tl-tenant__contact-label">NO HP</span>
+                            <span class="km-tl-tenant__contact-value"><%= ownerPhone %></span>
+                          </div>
+                        <% } %>
+                        <% if (ownerEmail) { %>
+                          <div class="km-tl-tenant__contact">
+                            <span class="km-tl-tenant__contact-label">Email</span>
+                            <span class="km-tl-tenant__contact-value" title="<%= ownerEmail %>"><%= ownerEmail %></span>
+                          </div>
+                        <% } %>
+                      </div>
+                    <% } %>
                   </div>
                 </div>
               </td>
@@ -223,9 +250,9 @@ const num = function (n) { return (Number(n) || 0).toLocaleString('id-ID'); };
                 </div>
               </td>
               <td class="km-metric-cell km-metric-cell--money km-col-rail-start"><%= formatRupiah(inv.total) %></td>
-              <td class="km-metric-cell km-metric-cell--money km-metric-cell--warning"><%= formatRupiah(inv.unpaid) %></td>
-              <td class="km-metric-cell km-metric-cell--money km-metric-cell--success"><%= formatRupiah(inv.paid) %></td>
-              <td class="km-metric-cell km-metric-cell--money km-metric-cell--danger" title="Tagihan belum lunas milik pelanggan isolir"><%= formatRupiah(inv.isolir) %></td>
+              <td class="km-metric-cell km-metric-cell--money km-metric-cell--warning km-col-rail"><%= formatRupiah(inv.unpaid) %></td>
+              <td class="km-metric-cell km-metric-cell--money km-metric-cell--success km-col-rail"><%= formatRupiah(inv.paid) %></td>
+              <td class="km-metric-cell km-metric-cell--money km-metric-cell--danger km-col-rail" title="Tagihan belum lunas milik pelanggan isolir"><%= formatRupiah(inv.isolir) %></td>
               <td class="text-end text-nowrap km-tenant-table__actions-cell">
                 <a href="<%= pickUrl %>" class="km-tl-action-btn" title="Pilih pelanggan" aria-label="Pilih pelanggan <%= t.name %>">
                   <i class="bi bi-person-check"></i>
@@ -239,9 +266,9 @@ const num = function (n) { return (Number(n) || 0).toLocaleString('id-ID'); };
             <tr class="km-recap-table__summary">
               <td colspan="2">Summary</td>
               <td class="km-metric-cell km-metric-cell--money km-col-rail-start"><%= formatRupiah(sumInv.total) %></td>
-              <td class="km-metric-cell km-metric-cell--money km-metric-cell--warning"><%= formatRupiah(sumInv.unpaid) %></td>
-              <td class="km-metric-cell km-metric-cell--money km-metric-cell--success"><%= formatRupiah(sumInv.paid) %></td>
-              <td class="km-metric-cell km-metric-cell--money km-metric-cell--danger"><%= formatRupiah(sumInv.isolir) %></td>
+              <td class="km-metric-cell km-metric-cell--money km-metric-cell--warning km-col-rail"><%= formatRupiah(sumInv.unpaid) %></td>
+              <td class="km-metric-cell km-metric-cell--money km-metric-cell--success km-col-rail"><%= formatRupiah(sumInv.paid) %></td>
+              <td class="km-metric-cell km-metric-cell--money km-metric-cell--danger km-col-rail"><%= formatRupiah(sumInv.isolir) %></td>
               <td class="km-tenant-table__actions-cell"></td>
             </tr>
           </tfoot>

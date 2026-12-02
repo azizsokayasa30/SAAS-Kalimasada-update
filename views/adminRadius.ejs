@@ -12,6 +12,8 @@
     body { background: #f5f6fa; }
     .main-content { padding: 32px 24px; }
     .card { border: none; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
+    .radius-page-stack > * + * { margin-top: 1rem; }
+    .radius-auth-grid .form-label { margin-bottom: 0.35rem; }
     .radius-status-indicator {
       width: 24px;
       height: 24px;
@@ -25,6 +27,12 @@
     .radius-status-indicator:hover {
       transform: scale(1.1);
       box-shadow: 0 3px 6px rgba(0,0,0,0.15);
+    }
+    #nasClientsSection .table th {
+      white-space: nowrap;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
     }
   </style>
 
@@ -65,6 +73,7 @@
         <div class="alert alert-success"><%= success %></div>
       <% } %>
 
+      <div class="radius-page-stack">
       <form method="post" action="/admin/radius" class="card p-3 shadow-sm">
         <div class="mb-3">
           <label class="form-label fw-semibold">Mode Autentikasi User</label>
@@ -92,86 +101,125 @@
           <strong>Mode Mikrotik API aktif:</strong> test koneksi RADIUS dan sync orphan hanya tersedia saat mode RADIUS.
         </div>
         <% } %>
-        
-        <div class="row">
+
+        <div class="row g-3 radius-auth-grid">
           <div class="col-md-6">
-            <div class="mb-3">
-              <label class="form-label">RADIUS Host</label>
-              <input type="text" name="radius_host" class="form-control" value="<%= settings.radius_host || 'localhost' %>" placeholder="127.0.0.1">
-            </div>
-            <div class="mb-3">
-              <label class="form-label">RADIUS User</label>
-              <input type="text" name="radius_user" class="form-control" value="<%= settings.radius_user || 'billing' %>" placeholder="billing">
-              <small class="form-text text-muted">Gunakan 'billing' untuk billing server atau 'radius' untuk FreeRADIUS</small>
-            </div>
+            <label class="form-label">RADIUS Host</label>
+            <input type="text" name="radius_host" class="form-control" value="<%= settings.radius_host || 'localhost' %>" placeholder="127.0.0.1">
           </div>
           <div class="col-md-6">
-            <div class="mb-3">
-              <label class="form-label">RADIUS Password</label>
-              <input type="password" name="radius_password" class="form-control" value="<%= settings.radius_password || 'radius' %>">
-            </div>
-            <div class="mb-3">
-              <label class="form-label">RADIUS Database (SQLite)</label>
-              <input type="text" name="radius_database" class="form-control" value="<%= settings.radius_database || 'radius' %>" placeholder="radius atau /var/lib/freeradius/radius.db">
-              <small class="form-text text-muted">
-                <strong>Relatif:</strong> isi nama file tanpa path, mis. <code>radius</code> → aplikasi membuka <code>data/radius.db</code> di folder proyek ini.
-                <strong>Absolut:</strong> jika FreeRADIUS dan billing di <strong>satu server</strong>, isi path penuh file DB yang sama dengan <code>sql</code> di FreeRADIUS, mis. <code>/var/lib/freeradius/radius.db</code>.
-                Atur env <code>RADIUS_SQLITE_PATH</code> untuk override (prioritas tertinggi). Klik <strong>Test Koneksi</strong> untuk melihat <code>resolvedSqlitePath</code> dan jumlah baris <code>radcheck</code>.
-              </small>
-            </div>
-            <div class="mb-3">
-              <button type="submit" class="btn btn-primary">
-                <i class="bi bi-save"></i> Simpan
-              </button>
-            </div>
+            <label class="form-label">RADIUS Password</label>
+            <input type="password" name="radius_password" class="form-control" value="<%= settings.radius_password || 'radius' %>">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">RADIUS User</label>
+            <input type="text" name="radius_user" class="form-control" value="<%= settings.radius_user || 'billing' %>" placeholder="billing">
+            <small class="form-text text-muted">Gunakan 'billing' untuk billing server atau 'radius' untuk FreeRADIUS</small>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">RADIUS Database (SQLite)</label>
+            <input type="text" name="radius_database" class="form-control" value="<%= settings.radius_database || 'radius' %>" placeholder="radius atau /var/lib/freeradius/radius.db">
+            <small class="form-text text-muted">
+              Relatif: <code>radius</code> → <code>data/radius.db</code>. Absolut: path penuh yang sama dengan FreeRADIUS, mis. <code>/var/lib/freeradius/radius.db</code>.
+            </small>
+          </div>
+          <div class="col-12">
+            <button type="submit" class="btn btn-primary">
+              <i class="bi bi-save"></i> Simpan
+            </button>
           </div>
         </div>
       </form>
 
-      <!-- Test Connection & Manage Clients in 2 columns -->
-      <div class="row mt-3">
-        <div class="col-md-6">
-          <div class="card p-3 shadow-sm">
-            <h5 class="mb-3"><i class="bi bi-plug"></i> Test Koneksi</h5>
-            <button type="button" id="testConnectionBtn" class="btn btn-outline-primary">
-              <i class="bi bi-arrow-repeat"></i> Test Koneksi ke RADIUS
-            </button>
-            <div id="testResult" class="mt-3"></div>
-
-            <% if (typeof canManageSharedRadius !== 'undefined' && canManageSharedRadius) { %>
-            <div class="mt-3">
-              <button type="button" id="syncOrphanUsersBtn" class="btn btn-warning">
-                <i class="bi bi-shuffle"></i> Sinkronisasi & Hapus User Fiktif
-              </button>
-              <div id="orphanSyncResult" class="mt-3"></div>
-              <div class="text-muted small mt-2">
-                Menghapus user yang ada di RADIUS tapi tidak ada di data aplikasi (customers/members/vouchers), lalu mengakhiri sesi aktifnya.
-                <strong class="text-danger">Operasi global — semua tenant.</strong>
-              </div>
-            </div>
-            <% } else { %>
-            <div class="alert alert-secondary mt-3 mb-0 small">
-              Hapus user fiktif (orphan) dinonaktifkan untuk admin tenant — database RADIUS dipakai bersama semua tenant.
-            </div>
-            <% } %>
-          </div>
+      <!-- NAS Clients — langsung di bawah mode auth -->
+      <div class="card shadow-sm" id="nasClientsSection">
+        <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <h5 class="mb-0"><i class="bi bi-router me-1"></i> Daftar RADIUS Clients (NAS)</h5>
+          <button type="button" class="btn btn-sm btn-light" data-bs-toggle="modal" data-bs-target="#addClientModal" id="openAddClientBtn">
+            <i class="bi bi-plus-circle"></i> Tambah NAS
+          </button>
         </div>
-        <div class="col-md-6">
-          <div class="card p-3 shadow-sm">
-            <h5 class="mb-3"><i class="bi bi-router"></i> Manage RADIUS Clients (NAS)</h5>
-            <p class="text-muted">Kelola router/NAS yang diizinkan mengirim request autentikasi ke FreeRADIUS</p>
-            <a href="/admin/radius/clients" class="btn btn-outline-primary">
-              <i class="bi bi-gear"></i> Kelola Clients
-            </a>
-          </div>
+        <div class="card-body">
+          <p class="small text-muted mb-3">
+            Setiap baris = satu IP NAS. Hapus hanya menghapus IP tersebut (bukan semua yang namanya sama) dan wajib password admin.
+          </p>
+          <% const nasClients = (typeof clients !== 'undefined' && Array.isArray(clients)) ? clients : []; %>
+          <% if (typeof clientsConfDiag !== 'undefined' && clientsConfDiag && !clientsConfDiag.ok && nasClients.length === 0) { %>
+            <div class="alert alert-danger small mb-3">
+              <strong>Tidak ada daftar NAS yang terbaca.</strong>
+              <pre class="small bg-light p-2 rounded mt-2 mb-0" style="white-space: pre-wrap;"><%= clientsConfDiag.hint || 'Set mirror atau sudoers NOPASSWD untuk sudo -n cat clients.conf.' %></pre>
+            </div>
+          <% } %>
+          <% if (nasClients.length > 0) { %>
+            <div class="table-responsive">
+              <table class="table table-hover align-middle mb-0">
+                <thead>
+                  <tr>
+                    <th>Nama Client</th>
+                    <th>IP Address</th>
+                    <th>Secret</th>
+                    <th>NAS Type</th>
+                    <th>Message Auth</th>
+                    <th style="width:7rem">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% nasClients.forEach(function(client) { %>
+                    <tr>
+                      <td><strong><%= client.name %></strong></td>
+                      <td><code><%= client.ipaddr || '-' %></code></td>
+                      <td>
+                        <code class="secret-text" data-secret="<%= client.secret %>">
+                          <%= client.secret ? '••••••••' : '-' %>
+                        </code>
+                        <button type="button" class="btn btn-sm btn-link p-0 ms-2 toggle-secret" title="Tampilkan/Sembunyikan">
+                          <i class="bi bi-eye"></i>
+                        </button>
+                      </td>
+                      <td><%= client.nas_type || 'other' %></td>
+                      <td>
+                        <span class="badge bg-<%= client.require_message_authenticator === 'yes' ? 'success' : 'warning' %>">
+                          <%= client.require_message_authenticator || 'no' %>
+                        </span>
+                      </td>
+                      <td>
+                        <div class="admin-action-btns">
+                          <button type="button" class="btn btn-sm btn-primary edit-client-btn"
+                                  data-name="<%= client.name %>"
+                                  data-ipaddr="<%= client.ipaddr %>"
+                                  data-secret="<%= client.secret %>"
+                                  data-nas-type="<%= client.nas_type %>"
+                                  data-msg-auth="<%= client.require_message_authenticator %>"
+                                  data-comment="<%= client.comment || '' %>"
+                                  title="Ubah NAS"
+                                  aria-label="Ubah NAS">
+                            <i class="bi bi-pencil"></i>
+                          </button>
+                          <button type="button" class="btn btn-sm btn-danger delete-client-btn"
+                                  data-name="<%= client.name %>"
+                                  data-ipaddr="<%= client.ipaddr %>"
+                                  title="Hapus NAS (butuh password)"
+                                  aria-label="Hapus NAS">
+                            <i class="bi bi-trash"></i>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  <% }); %>
+                </tbody>
+              </table>
+            </div>
+          <% } else { %>
+            <div class="alert alert-info mb-0">
+              <i class="bi bi-info-circle"></i> Belum ada NAS. Klik <strong>Tambah NAS</strong> untuk menambahkan.
+            </div>
+          <% } %>
         </div>
       </div>
 
       <% if (typeof canManageSharedRadius !== 'undefined' && canManageSharedRadius) { %>
       <!-- Sync Password Section -->
-      <div class="row mt-3">
-        <div class="col-12">
-          <div class="card p-3 shadow-sm">
+      <div class="card p-3 shadow-sm">
             <h5 class="mb-3"><i class="bi bi-key"></i> Sinkronisasi Password FreeRADIUS</h5>
             <p class="text-muted mb-3">
               Setelah restore database, password user MySQL mungkin berbeda dengan password di konfigurasi FreeRADIUS. 
@@ -183,7 +231,7 @@
               <span id="passwordSyncStatusText">Memeriksa status sinkronisasi...</span>
             </div>
             
-            <div class="d-flex gap-2">
+            <div class="d-flex gap-2 flex-wrap">
               <button type="button" id="checkPasswordSyncBtn" class="btn btn-outline-info">
                 <i class="bi bi-search"></i> Cek Status Sinkronisasi
               </button>
@@ -193,14 +241,10 @@
             </div>
             
             <div id="passwordSyncResult" class="mt-3"></div>
-          </div>
-        </div>
       </div>
 
       <!-- Backup & Restore Section -->
-      <div class="row mt-3">
-        <div class="col-12">
-          <div class="card p-3 shadow-sm">
+      <div class="card p-3 shadow-sm">
             <h5 class="mb-3"><i class="bi bi-database"></i> Backup & Restore RADIUS</h5>
             <div class="alert alert-warning small">
               <strong>Peringatan:</strong> Database RADIUS dipakai bersama semua tenant.
@@ -211,9 +255,9 @@
               Restore akan memulihkan semua data dan konfigurasi ke server baru tanpa perubahan struktur.
             </p>
             
-            <div class="row">
+            <div class="row g-3">
               <div class="col-md-6">
-                <div class="card border-primary mb-3">
+                <div class="card border-primary h-100 mb-0">
                   <div class="card-body">
                     <h6 class="card-title"><i class="bi bi-download"></i> Backup</h6>
                     <p class="card-text text-muted small">
@@ -229,7 +273,7 @@
               </div>
               
               <div class="col-md-6">
-                <div class="card border-success mb-3">
+                <div class="card border-success h-100 mb-0">
                   <div class="card-body">
                     <h6 class="card-title"><i class="bi bi-upload"></i> Restore</h6>
                     <p class="card-text text-muted small">
@@ -252,12 +296,11 @@
             </div>
 
             <!-- Auto Backup Settings -->
-            <div class="row mt-4">
-              <div class="col-12">
-                <div class="card border-info mb-3">
+            <div class="mt-3">
+                <div class="card border-info mb-0">
                   <div class="card-body">
                     <h6 class="card-title"><i class="bi bi-clock-history"></i> Pengaturan Auto Backup</h6>
-                    <form id="autoBackupForm" class="row align-items-center">
+                    <form id="autoBackupForm" class="row g-2 align-items-center">
                       <div class="col-md-4">
                         <div class="form-check form-switch">
                           <input class="form-check-input" type="checkbox" id="autoBackupEnabled" <%= (typeof appSettings !== 'undefined' && appSettings.radius_autobackup_enabled === 'true') ? 'checked' : '' %>>
@@ -277,7 +320,6 @@
                     </form>
                   </div>
                 </div>
-              </div>
             </div>
 
             <!-- List of Backups -->
@@ -316,21 +358,157 @@
                 </table>
               </div>
             </div>
-          </div>
-        </div>
       </div>
       <% } else { %>
-      <div class="row mt-3">
-        <div class="col-12">
-          <div class="alert alert-info mb-0">
-            <strong>Isolasi multi-tenant:</strong> Backup/restore database RADIUS bersama, hapus user fiktif global,
-            dan sinkronisasi password FreeRADIUS hanya tersedia untuk <em>platform admin</em>.
-            Admin tenant tetap bisa mengelola user/profil PPPoE milik tenant sendiri (edit/hapus sudah di-scope allowlist).
-          </div>
-        </div>
+      <div class="alert alert-info mb-0">
+        <strong>Isolasi multi-tenant:</strong> Backup/restore database RADIUS bersama, hapus user fiktif global,
+        dan sinkronisasi password FreeRADIUS hanya tersedia untuk <em>platform admin</em>.
+        Admin tenant tetap bisa mengelola user/profil PPPoE milik tenant sendiri (edit/hapus sudah di-scope allowlist).
       </div>
       <% } %>
+
+      <!-- Test Koneksi — paling bawah -->
+      <div class="card p-3 shadow-sm" id="radiusTestSection">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+          <div>
+            <h5 class="mb-1"><i class="bi bi-plug"></i> Test Koneksi RADIUS</h5>
+            <p class="text-muted small mb-0">Uji koneksi database FreeRADIUS dan (opsional) bersihkan user fiktif.</p>
+          </div>
+          <button type="button" id="testConnectionBtn" class="btn btn-success text-white">
+            <i class="bi bi-arrow-repeat"></i> Tes Radius DB
+          </button>
+        </div>
+        <div id="testResult"></div>
+
+        <% if (typeof canManageSharedRadius !== 'undefined' && canManageSharedRadius) { %>
+        <hr class="my-3">
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+          <button type="button" id="syncOrphanUsersBtn" class="btn btn-warning">
+            <i class="bi bi-shuffle"></i> Sinkronisasi & Hapus User Fiktif
+          </button>
+          <span class="text-muted small">Operasi global — semua tenant.</span>
+        </div>
+        <div id="orphanSyncResult" class="mt-3"></div>
+        <% } else { %>
+        <div class="alert alert-secondary mt-3 mb-0 small">
+          Hapus user fiktif (orphan) dinonaktifkan untuk admin tenant — database RADIUS dipakai bersama semua tenant.
+        </div>
+        <% } %>
+      </div>
+      </div><!-- /.radius-page-stack -->
     </main>
+  </div>
+</div>
+
+<!-- Add/Edit NAS Modal -->
+<div class="modal fade" id="addClientModal" tabindex="-1" aria-labelledby="addClientModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header bg-primary text-white">
+        <h5 class="modal-title" id="addClientModalLabel">
+          <i class="bi bi-plus-circle"></i> <span id="modalTitle">Tambah Client (NAS)</span>
+        </h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form id="clientForm" autocomplete="off">
+        <div class="modal-body">
+          <input type="hidden" id="oldName" name="oldName">
+          <input type="hidden" id="oldIpaddr" name="oldIpaddr">
+
+          <div class="mb-3">
+            <label for="clientName" class="form-label">Nama Client *</label>
+            <input type="text" class="form-control" id="clientName" name="name" required
+                   maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*"
+                   title="Hanya huruf, angka, titik, strip, underscore — tanpa spasi"
+                   placeholder="misal: mikrotik-router-1" autocomplete="off"
+                   inputmode="text" spellcheck="false">
+            <small class="form-text text-muted">Tanpa spasi. Nama boleh sama antar NAS; yang unik adalah IP.</small>
+            <div id="clientNameFeedback" class="invalid-feedback d-block" style="display:none!important"></div>
+          </div>
+
+          <div class="mb-3">
+            <label for="clientIpaddr" class="form-label">IP Address *</label>
+            <input type="text" class="form-control" id="clientIpaddr" name="ipaddr" required
+                   maxlength="45" pattern="(\d{1,3}\.){3}\d{1,3}|([0-9a-fA-F:]+)"
+                   title="IPv4 tanpa port, contoh 10.10.0.5"
+                   placeholder="10.10.0.5" autocomplete="off" spellcheck="false">
+            <small class="form-text text-muted">IP NAS saja — jangan sertakan port</small>
+            <div id="clientIpFeedback" class="invalid-feedback d-block" style="display:none!important"></div>
+          </div>
+
+          <div class="mb-3">
+            <label for="clientSecret" class="form-label">Secret *</label>
+            <input type="text" class="form-control" id="clientSecret" name="secret" required
+                   placeholder="shared-secret" autocomplete="off">
+            <small class="form-text text-muted">Harus sama dengan secret RADIUS di MikroTik</small>
+          </div>
+
+          <div class="mb-3">
+            <label for="clientNasType" class="form-label">NAS Type</label>
+            <select class="form-select" id="clientNasType" name="nas_type">
+              <option value="other" selected>other</option>
+              <option value="cisco">cisco</option>
+              <option value="juniper">juniper</option>
+              <option value="mikrotik">mikrotik</option>
+            </select>
+          </div>
+
+          <div class="mb-3">
+            <label for="clientMsgAuth" class="form-label">Require Message Authenticator</label>
+            <select class="form-select" id="clientMsgAuth" name="require_message_authenticator">
+              <option value="no" selected>no</option>
+              <option value="yes">yes</option>
+              <option value="auto">auto</option>
+            </select>
+          </div>
+
+          <div class="mb-3">
+            <label for="clientComment" class="form-label">Komentar (Opsional)</label>
+            <input type="text" class="form-control" id="clientComment" name="comment"
+                   placeholder="misal: Router utama cabang A" autocomplete="off">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
+          <button type="submit" class="btn btn-primary">
+            <i class="bi bi-save"></i> Simpan
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Delete NAS Modal (password required) -->
+<div class="modal fade" id="deleteClientModal" tabindex="-1" aria-labelledby="deleteClientModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header border-danger border-opacity-25">
+        <h5 class="modal-title text-danger" id="deleteClientModalLabel">
+          <i class="bi bi-shield-lock me-1"></i> Hapus NAS Client
+        </h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+      </div>
+      <form id="deleteClientForm" autocomplete="off">
+        <div class="modal-body">
+          <p class="mb-2" id="deleteClientSummary"></p>
+          <p class="small text-muted mb-3">Hanya NAS dengan IP tersebut yang dihapus. NAS lain dengan nama sama tetap aman.</p>
+          <input type="hidden" id="deleteClientName" name="name" value="">
+          <input type="hidden" id="deleteClientIpaddr" name="ipaddr" value="">
+          <label for="deleteClientPassword" class="form-label">Konfirmasi password admin</label>
+          <input type="password" class="form-control" id="deleteClientPassword" name="confirm_password"
+                 autocomplete="new-password" placeholder="Password login admin" required>
+          <p class="form-text small text-muted mt-2 mb-0">Gunakan password login panel admin. Jika ada password khusus super admin di pengaturan, gunakan itu.</p>
+          <div id="deleteClientError" class="alert alert-danger mt-3 mb-0 py-2 small" style="display:none"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
+          <button type="submit" class="btn btn-danger" id="deleteClientConfirmBtn">
+            <i class="bi bi-trash"></i> Hapus NAS
+          </button>
+        </div>
+      </form>
+    </div>
   </div>
 </div>
 
@@ -338,6 +516,251 @@
 <script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 <script>
 $(document).ready(function() {
+  // ——— NAS Clients CRUD ———
+  (function initNasClientsUi() {
+    const modal = $('#addClientModal');
+    const form = $('#clientForm');
+    const deleteModalEl = document.getElementById('deleteClientModal');
+    const deleteModal = deleteModalEl && window.bootstrap
+      ? bootstrap.Modal.getOrCreateInstance(deleteModalEl)
+      : null;
+    let isEditMode = false;
+
+    const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+    const IPV4_RE = /^(\d{1,3}\.){3}\d{1,3}$/;
+    const IPV4_PORT_RE = /^(\d{1,3}\.){3}\d{1,3}:\d+$/;
+
+    function showFieldError($input, $feedback, msg) {
+      $input.addClass('is-invalid').removeClass('is-valid');
+      if ($feedback && $feedback.length) {
+        $feedback.attr('style', '').text(msg || '').toggle(!!msg);
+      }
+    }
+    function clearFieldError($input, $feedback) {
+      $input.removeClass('is-invalid').addClass('is-valid');
+      if ($feedback && $feedback.length) {
+        $feedback.attr('style', 'display:none!important').text('');
+      }
+    }
+
+    function validateNameLive() {
+      const $el = $('#clientName');
+      const $fb = $('#clientNameFeedback');
+      let v = $el.val();
+      const filtered = String(v).replace(/\s+/g, '_').replace(/[^A-Za-z0-9._-]/g, '');
+      if (filtered !== v) {
+        const pos = $el[0].selectionStart;
+        $el.val(filtered);
+        try {
+          $el[0].setSelectionRange(
+            Math.max(0, pos - (v.length - filtered.length)),
+            Math.max(0, pos - (v.length - filtered.length))
+          );
+        } catch (_) {}
+        v = filtered;
+      }
+      if (!v) {
+        showFieldError($el, $fb, 'Nama client wajib diisi');
+        return false;
+      }
+      if (!NAME_RE.test(v)) {
+        showFieldError($el, $fb, 'Hanya huruf, angka, titik, strip, underscore — tanpa spasi');
+        return false;
+      }
+      clearFieldError($el, $fb);
+      return true;
+    }
+
+    function validateIpLive() {
+      const $el = $('#clientIpaddr');
+      const $fb = $('#clientIpFeedback');
+      const v = String($el.val() || '').trim();
+      if (!v) {
+        showFieldError($el, $fb, 'IP address wajib diisi');
+        return false;
+      }
+      if (IPV4_PORT_RE.test(v)) {
+        showFieldError($el, $fb, 'Jangan sertakan port — cukup IP saja');
+        return false;
+      }
+      if (IPV4_RE.test(v)) {
+        const ok = v.split('.').every(function(p) {
+          const n = parseInt(p, 10);
+          return n >= 0 && n <= 255;
+        });
+        if (!ok) {
+          showFieldError($el, $fb, 'Oktet IPv4 harus 0–255');
+          return false;
+        }
+        clearFieldError($el, $fb);
+        return true;
+      }
+      if (v.includes(':') && !v.includes('.')) {
+        clearFieldError($el, $fb);
+        return true;
+      }
+      showFieldError($el, $fb, 'Format IP tidak valid');
+      return false;
+    }
+
+    $('#clientName').on('input', validateNameLive);
+    $('#clientIpaddr').on('input', validateIpLive);
+
+    $(document).on('click', '.toggle-secret', function() {
+      const $secretText = $(this).siblings('.secret-text');
+      const $icon = $(this).find('i');
+      const secret = $secretText.data('secret');
+      if (String($secretText.text()).includes('••••')) {
+        $secretText.text(secret);
+        $icon.removeClass('bi-eye').addClass('bi-eye-slash');
+      } else {
+        $secretText.text('••••••••');
+        $icon.removeClass('bi-eye-slash').addClass('bi-eye');
+      }
+    });
+
+    $(document).on('click', '.edit-client-btn', function() {
+      isEditMode = true;
+      const $btn = $(this);
+      $('#modalTitle').text('Edit Client (NAS)');
+      $('#oldName').val($btn.attr('data-name') || '');
+      $('#oldIpaddr').val($btn.attr('data-ipaddr') || '');
+      $('#clientName').val($btn.attr('data-name') || '');
+      $('#clientIpaddr').val($btn.attr('data-ipaddr') || '');
+      $('#clientSecret').val($btn.attr('data-secret') || '');
+      $('#clientNasType').val($btn.attr('data-nas-type') || 'other');
+      $('#clientMsgAuth').val($btn.attr('data-msg-auth') || 'no');
+      $('#clientComment').val($btn.attr('data-comment') || '');
+      validateNameLive();
+      validateIpLive();
+      modal.modal('show');
+    });
+
+    $('#addClientModal').on('show.bs.modal', function(e) {
+      const fromEdit = isEditMode || (e.relatedTarget && $(e.relatedTarget).hasClass('edit-client-btn'));
+      if (!fromEdit && !isEditMode) {
+        $('#modalTitle').text('Tambah Client (NAS)');
+        form[0].reset();
+        $('#oldName').val('');
+        $('#oldIpaddr').val('');
+        $('#clientName, #clientIpaddr').removeClass('is-invalid is-valid');
+        $('#clientNameFeedback, #clientIpFeedback').attr('style', 'display:none!important').text('');
+      }
+    });
+    $('#addClientModal').on('hidden.bs.modal', function() {
+      isEditMode = false;
+    });
+
+    $(document).on('click', '.delete-client-btn', function() {
+      const name = $(this).attr('data-name') || '';
+      const ip = $(this).attr('data-ipaddr') || '';
+      if (!ip) {
+        alert('IP NAS tidak ditemukan — batalkan hapus demi keamanan.');
+        return;
+      }
+      $('#deleteClientName').val(name);
+      $('#deleteClientIpaddr').val(ip);
+      $('#deleteClientPassword').val('');
+      $('#deleteClientError').hide().text('');
+      $('#deleteClientSummary').html(
+        'Hapus NAS <strong>' + $('<div>').text(name).html() +
+        '</strong> dengan IP <code>' + $('<div>').text(ip).html() + '</code>?'
+      );
+      if (deleteModal) deleteModal.show();
+      else $('#deleteClientModal').modal('show');
+    });
+
+    $('#deleteClientForm').on('submit', function(e) {
+      e.preventDefault();
+      const name = $('#deleteClientName').val();
+      const ipaddr = $('#deleteClientIpaddr').val();
+      const confirm_password = $('#deleteClientPassword').val();
+      const $btn = $('#deleteClientConfirmBtn');
+      const $err = $('#deleteClientError');
+      if (!ipaddr) {
+        $err.text('IP NAS wajib.').show();
+        return;
+      }
+      if (!confirm_password) {
+        $err.text('Password admin wajib diisi.').show();
+        return;
+      }
+      $btn.prop('disabled', true);
+      $err.hide().text('');
+      $.ajax({
+        url: '/admin/radius/clients/delete',
+        method: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({ name: name, ipaddr: ipaddr, confirm_password: confirm_password }),
+        success: function(response) {
+          $btn.prop('disabled', false);
+          if (response.success) {
+            if (deleteModal) deleteModal.hide();
+            alert(response.message || 'NAS berhasil dihapus');
+            location.reload();
+          } else {
+            $err.text(response.message || 'Gagal menghapus').show();
+          }
+        },
+        error: function(xhr) {
+          $btn.prop('disabled', false);
+          const msg = (xhr.responseJSON && xhr.responseJSON.message) || 'Error menghapus client';
+          $err.text(msg).show();
+        }
+      });
+    });
+
+    form.on('submit', function(e) {
+      e.preventDefault();
+      if (!validateNameLive() || !validateIpLive()) {
+        alert('Perbaiki nama/IP client sebelum menyimpan.');
+        return;
+      }
+      const formData = {
+        name: $('#clientName').val().trim(),
+        ipaddr: $('#clientIpaddr').val().trim(),
+        secret: $('#clientSecret').val().trim(),
+        nas_type: $('#clientNasType').val(),
+        require_message_authenticator: $('#clientMsgAuth').val(),
+        comment: $('#clientComment').val().trim() || null
+      };
+      const oldIpaddr = $('#oldIpaddr').val();
+      const oldName = $('#oldName').val();
+      const url = oldIpaddr ? '/admin/radius/clients/edit' : '/admin/radius/clients/add';
+      if (oldIpaddr) {
+        formData.oldIpaddr = oldIpaddr;
+        formData.oldName = oldName;
+      }
+      const $submitBtn = form.find('button[type="submit"]');
+      $submitBtn.prop('disabled', true);
+      $.ajax({
+        url: url,
+        method: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify(formData),
+        success: function(response) {
+          $submitBtn.prop('disabled', false);
+          if (response.success) {
+            modal.modal('hide');
+            let msg = response.message || 'Berhasil disimpan';
+            if (response.restart && !response.restart.success) {
+              msg += '\n\nPeringatan restart: ' + (response.restart.message || '');
+            }
+            alert(msg);
+            location.reload();
+          } else {
+            alert('Gagal: ' + (response.message || 'unknown'));
+          }
+        },
+        error: function(xhr) {
+          $submitBtn.prop('disabled', false);
+          const msg = (xhr.responseJSON && xhr.responseJSON.message) || 'Error menyimpan client';
+          alert(msg);
+        }
+      });
+    });
+  })();
+
   // Function to check and update RADIUS status
   function checkRadiusStatus() {
     $.ajax({
@@ -406,7 +829,7 @@ $(document).ready(function() {
       method: 'GET',
       success: function(response) {
         btn.prop('disabled', false);
-        btn.html('<i class="bi bi-arrow-repeat"></i> Test Koneksi ke RADIUS');
+        btn.html('<i class="bi bi-arrow-repeat"></i> Tes Radius DB');
         
         if (response.success) {
           const c = response.consistency;
@@ -463,7 +886,7 @@ $(document).ready(function() {
       },
       error: function(xhr) {
         btn.prop('disabled', false);
-        btn.html('<i class="bi bi-arrow-repeat"></i> Test Koneksi ke RADIUS');
+        btn.html('<i class="bi bi-arrow-repeat"></i> Tes Radius DB');
         
         const errorMsg = xhr.responseJSON?.message || 'Unknown error';
         resultDiv.html(`

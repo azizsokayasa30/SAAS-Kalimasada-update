@@ -815,14 +815,18 @@ const { deleteCustomerRecord } = require('../utils/customerDelete');
             // Inisialisasi database secara synchronous
             try {
                 this.db = new sqlite3.Database(this.dbPath);
+                // Tunggu lock writer lain (master-copy / OLT / static-ip) alih-alih langsung SQLITE_BUSY
+                try {
+                    this.db.configure('busyTimeout', 30000);
+                } catch (_) { /* older sqlite3 */ }
                 console.log('Billing database connected');
                 
                 // Enable foreign key constraints and performance PRAGMAs
-                this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -20000; PRAGMA temp_store = MEMORY;", (err) => {
+                this.db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 30000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -20000; PRAGMA temp_store = MEMORY;", (err) => {
                     if (err) {
                         console.error('Error enabling PRAGMA optimizations:', err);
                     } else {
-                        console.log('✅ Database optimizations enabled (WAL, memory temp_store, cache_size)');
+                        console.log('✅ Database optimizations enabled (WAL, busy_timeout, memory temp_store, cache_size)');
                     }
                 });
                 
