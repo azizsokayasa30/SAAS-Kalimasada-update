@@ -5430,13 +5430,14 @@ ${lifetimePaymentStatusSql}
     // Invoice Management
     async createInvoice(invoiceData) {
         const { hasTenantContext, getTenantId } = require('./platform/tenantContext');
+        const { classifyBucket } = require('./customerStatus');
         // tenant_id invoice HARUS mengikuti pemilik customer/member (source of truth),
         // bukan hanya ALS — agar generate di tenant A tidak menstempel pelanggan tenant B.
         let ownerTenantId = null;
         if (invoiceData && invoiceData.customer_id) {
             const cust = await new Promise((resolve, reject) => {
                 this.db.get(
-                    'SELECT tenant_id FROM customers WHERE id = ?',
+                    'SELECT tenant_id, status, name, username FROM customers WHERE id = ?',
                     [invoiceData.customer_id],
                     (err, row) => (err ? reject(err) : resolve(row))
                 );
@@ -5450,10 +5451,25 @@ ${lifetimePaymentStatusSql}
             if (!invoiceData.__master_sync) {
                 await masterRecordGuard.assertCustomerWritable(this.db, invoiceData.customer_id);
             }
+            // Isolir / nonaktif / register: tidak boleh dapat tagihan bulanan baru.
+            // (kecuali force admin lewat allow_non_active_invoice)
+            const invTypeEarly = String((invoiceData && invoiceData.invoice_type) || 'monthly').toLowerCase();
+            const allowNonActive = Boolean(
+                invoiceData && (invoiceData.allow_non_active_invoice || invoiceData.__master_sync)
+            );
+            if (!allowNonActive && (invTypeEarly === 'monthly' || invTypeEarly === '' || invTypeEarly === 'invoice')) {
+                const bucket = classifyBucket(cust.status);
+                if (bucket === 'isolir' || bucket === 'inactive') {
+                    const label = bucket === 'isolir' ? 'isolir' : 'nonaktif';
+                    throw new Error(
+                        `Pelanggan ${cust.username || cust.name || '#' + invoiceData.customer_id} status ${label} — tagihan bulanan tidak dibuat`
+                    );
+                }
+            }
         } else if (invoiceData && invoiceData.member_id) {
             const mem = await new Promise((resolve, reject) => {
                 this.db.get(
-                    'SELECT tenant_id FROM members WHERE id = ?',
+                    'SELECT tenant_id, status, username, hotspot_username, name FROM members WHERE id = ?',
                     [invoiceData.member_id],
                     (err, row) => (err ? reject(err) : resolve(row))
                 );
@@ -5463,6 +5479,18 @@ ${lifetimePaymentStatusSql}
             }
             if (mem.tenant_id != null && Number.isFinite(Number(mem.tenant_id))) {
                 ownerTenantId = parseInt(mem.tenant_id, 10);
+            }
+            const invTypeEarly = String((invoiceData && invoiceData.invoice_type) || 'monthly').toLowerCase();
+            const allowNonActive = Boolean(
+                invoiceData && (invoiceData.allow_non_active_invoice || invoiceData.__master_sync)
+            );
+            if (!allowNonActive && (invTypeEarly === 'monthly' || invTypeEarly === '' || invTypeEarly === 'invoice')) {
+                const st = String(mem.status || '').toLowerCase().trim();
+                if (st && st !== 'active' && st !== 'aktif') {
+                    throw new Error(
+                        `Member ${mem.hotspot_username || mem.username || mem.name || '#' + invoiceData.member_id} status ${st} — tagihan bulanan tidak dibuat`
+                    );
+                }
             }
         }
 
@@ -6103,11 +6131,13 @@ ${lifetimePaymentStatusSql}
             const tenantSql = _t.sql
                 ? _t.sql.replace(/(\s+)tenant_id(\s*=)/g, '$1c.tenant_id$2')
                 : '';
+            // Hanya status aktif — isolir / suspended / inactive / register tidak boleh dapat tagihan.
             const sql = `
                 SELECT c.id, c.username, c.status, c.package_id, c.billing_day, c.renewal_type, c.fix_date, c.tenant_id
                 FROM customers c
                 INNER JOIN packages p ON p.id = c.package_id AND CAST(p.price AS REAL) > 0
-                WHERE c.status = 'active' AND c.package_id IS NOT NULL
+                WHERE LOWER(TRIM(COALESCE(c.status, ''))) IN ('active', 'aktif')
+                  AND c.package_id IS NOT NULL
                   AND IFNULL(c.master_origin, '') != 'copied'${tenantSql}
                 ORDER BY c.id ASC
             `;
@@ -14082,6 +14112,7 @@ billingManager.getAdminUnifiedNotificationFeed = function (limit = 40, tenantId 
                 const k = String(row.kind || '').toUpperCase();
                 if (k === 'INSTALL') return '/admin/installations';
                 if (k === 'LEAVE') return '/admin/employees/leave-requests';
+                if (k === 'OVERTIME') return '/admin/employees/overtime-requests';
                 if (k === 'TR' && row.ref_id) return `/admin/trouble/detail/${encodeURIComponent(row.ref_id)}`;
                 return '/admin/trouble';
             };

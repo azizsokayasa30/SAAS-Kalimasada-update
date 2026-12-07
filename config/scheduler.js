@@ -834,6 +834,19 @@ class InvoiceScheduler {
                         continue;
                     }
 
+                    // Defense: isolir / nonaktif tidak boleh dapat tagihan baru
+                    {
+                        const st = String(customer.status || '').toLowerCase().trim();
+                        if (st !== 'active' && st !== 'aktif') {
+                            stats.customers_skipped++;
+                            stats.skipped++;
+                            logger.info(
+                                `[auto-invoice] skip customer #${customer.id} (${customer.username}) status=${st || '-'}`
+                            );
+                            continue;
+                        }
+                    }
+
                     const packageData = packageById.get(customer.package_id);
                     if (!packageData) {
                         stats.customers_failed++;
@@ -1048,11 +1061,12 @@ class InvoiceScheduler {
                 );
             }
             const tenantId = getTenantId();
-            // Get active customers of current tenant only
+            // Get active customers of current tenant only (isolir/nonaktif tidak boleh dapat tagihan)
             const customers = await billingManager.getCustomers();
-            const activeCustomers = customers.filter(customer => 
-                customer.status === 'active' && customer.package_id
-            );
+            const activeCustomers = customers.filter((customer) => {
+                const st = String(customer.status || '').toLowerCase().trim();
+                return (st === 'active' || st === 'aktif') && customer.package_id;
+            });
 
             const today = new Date();
             const todayDay = today.getDate();
