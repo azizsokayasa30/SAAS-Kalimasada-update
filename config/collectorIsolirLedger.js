@@ -1,12 +1,15 @@
 /**
  * Ledger isolir kolektor:
- * - Angka Isolir menu utama = rekapan per bulan (tahun+bulan).
- * - Setiap ganti bulan kalender, ledger bulan lalu di-roll ke Nonaktif
- *   (status pelanggan suspended → inactive) agar Isolir bulan baru mulai dari 0.
+ * - Angka Isolir menu utama = ledger terbuka (belum di-roll) dalam jendela 2 bulan.
+ * - Jarak Isolir → Nonaktif = 2 bulan kalender. Contoh: isolir Januari
+ *   tetap di Isolir sepanjang Februari, baru roll ke Nonaktif saat Maret.
  * - Nonaktif = akumulasi tahunan (tidak di-reset tiap bulan).
  * - Baris ledger bulan lama tetap ada sebagai histori Isolir.
  */
 const logger = require('./logger');
+
+/** Berapa bulan Isolir bertahan sebelum pindah ke menu Nonaktif. */
+const ISOLIR_TO_NONAKTIF_MONTHS = 2;
 
 const TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS customer_isolir_ledger (
@@ -39,6 +42,27 @@ function calendarNow() {
 
 function periodKey(year, month) {
     return year * 100 + month;
+}
+
+/** Geser tahun+bulan kalender (delta bisa negatif). */
+function shiftPeriod(year, month, deltaMonths) {
+    let y = Number(year);
+    let m = Number(month) + Number(deltaMonths);
+    while (m <= 0) {
+        m += 12;
+        y -= 1;
+    }
+    while (m > 12) {
+        m -= 12;
+        y += 1;
+    }
+    return { year: y, month: m };
+}
+
+/** Batas periode yang sudah waktunya roll ke Nonaktif (inklusif). */
+function rolloverCutoffKey(year, month) {
+    const cut = shiftPeriod(year, month, -ISOLIR_TO_NONAKTIF_MONTHS);
+    return periodKey(cut.year, cut.month);
 }
 
 function ensureTable(billingManager) {
@@ -116,7 +140,7 @@ async function recordIsolir(billingManager, customerId, tenantId, opts = {}) {
 
 /**
  * Backfill: pelanggan yang masih suspended tanpa ledger "open" dicatat di bulan berjalan.
- * Tidak langsung di-roll saat deploy — baru pindah Nonaktif saat ganti bulan berikutnya.
+ * Tidak langsung di-roll saat deploy — baru pindah Nonaktif setelah jarak 2 bulan.
  */
 async function backfillOpenSuspended(billingManager, tenantId, customerIds) {
     const tid = parseInt(tenantId, 10);
@@ -164,7 +188,8 @@ async function backfillOpenSuspended(billingManager, tenantId, customerIds) {
 }
 
 /**
- * Roll semua ledger sebelum bulan kalender berjalan → Nonaktif.
+ * Roll ledger yang sudah lewat jarak 2 bulan → Nonaktif.
+ * Contoh: isolir Jan di-roll saat bulan kalender Maret (cutoff = Jan).
  * Pelanggan yang masih suspended diubah ke inactive.
  */
 async function ensureMonthRollover(billingManager, tenantId) {
@@ -177,15 +202,15 @@ async function ensureMonthRollover(billingManager, tenantId) {
         await ensureTable(billingManager);
         const db = getDb(billingManager);
         const cal = calendarNow();
-        const curKey = periodKey(cal.year, cal.month);
+        const cutoffKey = rolloverCutoffKey(cal.year, cal.month);
         const pending = await dbAll(
             db,
             `SELECT id, customer_id, year, month
              FROM customer_isolir_ledger
              WHERE tenant_id = ?
                AND rolled_to_nonaktif_at IS NULL
-               AND (year * 100 + month) < ?`,
-            [tid, curKey]
+               AND (year * 100 + month) <= ?`,
+            [tid, cutoffKey]
         );
         if (!pending.length) return { rolled: 0 };
 
@@ -197,8 +222,8 @@ async function ensureMonthRollover(billingManager, tenantId) {
                  updated_at = datetime('now','localtime')
              WHERE tenant_id = ?
                AND rolled_to_nonaktif_at IS NULL
-               AND (year * 100 + month) < ?`,
-            [tid, curKey]
+               AND (year * 100 + month) <= ?`,
+            [tid, cutoffKey]
         );
 
         let inactivated = 0;
@@ -221,7 +246,7 @@ async function ensureMonthRollover(billingManager, tenantId) {
             }
         }
         logger.info(
-            `[isolir-ledger] rollover tenant=${tid} ledger=${pending.length} inactive=${inactivated} before=${cal.year}-${cal.month}`
+            `[isolir-ledger] rollover tenant=${tid} ledger=${pending.length} inactive=${inactivated} cutoff<=${cutoffKey} now=${cal.year}-${cal.month} gap=${ISOLIR_TO_NONAKTIF_MONTHS}m`
         );
         return { rolled: pending.length, inactivated };
     })().finally(() => {
@@ -255,12 +280,31 @@ async function getIsolirCustomerIdSet(billingManager, tenantId, year, month) {
     }
     await ensureTable(billingManager);
     const db = getDb(billingManager);
-    const rows = await dbAll(
-        db,
-        `SELECT customer_id FROM customer_isolir_ledger
-         WHERE tenant_id = ? AND year = ? AND month = ?`,
-        [tid, y, m]
-    );
+    const cal = calendarNow();
+    const viewingCurrent = y === cal.year && m === cal.month;
+
+    // Menu Isolir periode berjalan: semua ledger terbuka dalam jendela 2 bulan
+    // (belum roll ke Nonaktif), supaya jarak Isolir → Nonaktif tetap 2 bulan.
+    // Periode histori (bukan bulan ini): tetap rekapan ledger bulan itu.
+    let rows;
+    if (viewingCurrent) {
+        const cutoffKey = rolloverCutoffKey(cal.year, cal.month);
+        rows = await dbAll(
+            db,
+            `SELECT DISTINCT customer_id FROM customer_isolir_ledger
+             WHERE tenant_id = ?
+               AND rolled_to_nonaktif_at IS NULL
+               AND (year * 100 + month) > ?`,
+            [tid, cutoffKey]
+        );
+    } else {
+        rows = await dbAll(
+            db,
+            `SELECT customer_id FROM customer_isolir_ledger
+             WHERE tenant_id = ? AND year = ? AND month = ?`,
+            [tid, y, m]
+        );
+    }
     return new Set(rows.map((r) => Number(r.customer_id)).filter((n) => Number.isFinite(n)));
 }
 
@@ -310,6 +354,7 @@ async function getNonaktifCustomerIdSet(billingManager, tenantId, year, mappedCu
 }
 
 module.exports = {
+    ISOLIR_TO_NONAKTIF_MONTHS,
     ensureTable,
     recordIsolir,
     backfillOpenSuspended,
@@ -317,5 +362,7 @@ module.exports = {
     prepareForCollectorView,
     getIsolirCustomerIdSet,
     getNonaktifCustomerIdSet,
-    calendarNow
+    calendarNow,
+    shiftPeriod,
+    rolloverCutoffKey
 };
