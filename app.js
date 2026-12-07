@@ -521,6 +521,20 @@ const employeeSync = {
                     updated_at DATETIME DEFAULT (datetime('now','localtime')),
                     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
                 )`,
+                `CREATE TABLE IF NOT EXISTS customer_isolir_ledger (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    customer_id INTEGER NOT NULL,
+                    tenant_id INTEGER NOT NULL DEFAULT 1,
+                    year INTEGER NOT NULL,
+                    month INTEGER NOT NULL,
+                    isolir_at DATETIME NOT NULL DEFAULT (datetime('now','localtime')),
+                    isolir_by TEXT,
+                    reason TEXT,
+                    rolled_to_nonaktif_at DATETIME,
+                    created_at DATETIME DEFAULT (datetime('now','localtime')),
+                    updated_at DATETIME DEFAULT (datetime('now','localtime')),
+                    UNIQUE(customer_id, year, month, tenant_id)
+                )`,
                 `CREATE TABLE IF NOT EXISTS attendance_branches (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     branch_name TEXT NOT NULL,

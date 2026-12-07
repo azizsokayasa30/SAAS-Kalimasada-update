@@ -471,8 +471,12 @@ function matchesCollectorPelangganAktif(c) {
  * Semua = seluruh pelanggan di pool (seperti admin /customers, dibatasi area tim).
  * unpaid = Belum bayar (punya tagihan unpaid, exclude nonaktif & baru);
  * paid = Lunas; baru = no_invoice; total = aktif + nonaktif + baru.
+ *
+ * opts.isolirIds / opts.nonaktifIds: Set dari ledger bulanan/tahunan (opsional).
+ * Isolir = rekapan bulan periode (ledger), fallback status suspended bila set kosong.
+ * Nonaktif = akumulasi tahun (ledger rolled + status inactive).
  */
-function filterCollectorCustomersForMobile(allMappedCustomers, statusFilter, q, areaFilter) {
+function filterCollectorCustomersForMobile(allMappedCustomers, statusFilter, q, areaFilter, opts = {}) {
     const validFilters = new Set([
         'paid',
         'unpaid',
@@ -489,11 +493,26 @@ function filterCollectorCustomersForMobile(allMappedCustomers, statusFilter, q, 
     const qLower = (q || '').toString().trim().toLowerCase();
     const areaLow = (areaFilter || '').toString().trim().toLowerCase();
     let customers = allMappedCustomers || [];
+    const isolirIds = opts.isolirIds instanceof Set ? opts.isolirIds : null;
+    const nonaktifIds = opts.nonaktifIds instanceof Set ? opts.nonaktifIds : null;
 
     if (sf === 'isolir') {
-        customers = customers.filter((c) => collectorCustomerIsIsolir(c));
+        if (isolirIds && isolirIds.size > 0) {
+            customers = customers.filter((c) => isolirIds.has(Number(c.id)));
+        } else if (isolirIds && isolirIds.size === 0) {
+            // Ledger bulan ini kosong (setelah ganti bulan) → daftar Isolir kosong.
+            customers = [];
+        } else {
+            customers = customers.filter((c) => collectorCustomerIsIsolir(c));
+        }
     } else if (sf === 'nonaktif' || sf === 'inactive') {
-        customers = customers.filter((c) => collectorCustomerIsInactive(c));
+        if (nonaktifIds) {
+            customers = customers.filter(
+                (c) => nonaktifIds.has(Number(c.id)) || collectorCustomerIsInactive(c)
+            );
+        } else {
+            customers = customers.filter((c) => collectorCustomerIsInactive(c));
+        }
     } else if (sf === 'baru') {
         customers = customers.filter((c) => matchesCollectorPelangganBaru(c));
     } else if (sf === 'aktif') {
@@ -6807,6 +6826,7 @@ router.get('/collector/overview', verifyToken, requireCollector, async (req, res
     const { month, year } = parseCollectorPeriodQuery(req);
     try {
         const overviewTenantId = resolveReqTenantId(req);
+        const isolirLedger = require('../../config/collectorIsolirLedger');
         const [collector, dashboardStats, allMappedCustomers, areaRows] = await Promise.all([
             billingManager.getCollectorById(collectorId),
             billingManager.getCollectorDashboardStats(collectorId, month, year),
@@ -6825,15 +6845,50 @@ router.get('/collector/overview', verifyToken, requireCollector, async (req, res
                 );
             })
         ]);
-        const list = allMappedCustomers || [];
+        let list = allMappedCustomers || [];
+        if (overviewTenantId != null) {
+            await isolirLedger.prepareForCollectorView(
+                billingManager,
+                overviewTenantId,
+                list.map((c) => c.id)
+            );
+            // Setelah rollover, status bisa berubah — refresh pool ringan dari cache hasil sync.
+            list = await billingManager.getCollectorCustomers(collectorId, month, year, {
+                skipRadius: true
+            });
+        }
+        const isolirIds =
+            overviewTenantId != null
+                ? await isolirLedger.getIsolirCustomerIdSet(
+                      billingManager,
+                      overviewTenantId,
+                      year,
+                      month
+                  )
+                : new Set();
+        const nonaktifIds =
+            overviewTenantId != null
+                ? await isolirLedger.getNonaktifCustomerIdSet(
+                      billingManager,
+                      overviewTenantId,
+                      year,
+                      list
+                  )
+                : new Set(
+                      list
+                          .filter((c) => collectorCustomerIsInactive(c))
+                          .map((c) => Number(c.id))
+                  );
+        const poolIdSet = new Set(list.map((c) => Number(c.id)));
         const baruCount = list.filter((c) => matchesCollectorPelangganBaru(c)).length;
         const aktifCount = list.filter((c) => matchesCollectorPelangganAktif(c)).length;
-        const nonaktifCount = list.filter((c) => collectorCustomerIsInactive(c)).length;
+        const nonaktifCount = [...nonaktifIds].filter((id) => poolIdSet.has(id)).length;
         // Total = aktif + nonaktif + baru
         const totalPelangganAktif = aktifCount + nonaktifCount + baruCount;
         const belumBayarCount = list.filter((c) => matchesAdminBelumLunasFromPaymentStatus(c)).length;
         const lunasCount = list.filter((c) => matchesAdminLunasFromPaymentStatus(c)).length;
-        const isolirCount = list.filter((c) => collectorCustomerIsIsolir(c)).length;
+        // Isolir menu utama = rekapan bulan periode (ledger). Ganti bulan → bulan baru mulai 0.
+        const isolirCount = [...isolirIds].filter((id) => poolIdSet.has(id)).length;
         const priorityCustomers = list
             .filter((c) => matchesAdminBelumLunasFromPaymentStatus(c) && !collectorCustomerIsIsolir(c))
             .slice(0, 5)
@@ -6930,8 +6985,42 @@ router.get('/collector/customers', verifyToken, requireCollector, async (req, re
     const locationStatus = (req.query.location_status || '').toString().toLowerCase();
     const { month, year } = parseCollectorPeriodQuery(req);
     try {
-        const allMappedCustomers = await billingManager.getCollectorCustomers(collectorId, month, year);
-        let rows = filterCollectorCustomersForMobile(allMappedCustomers, statusFilter, q, areaFilter);
+        const customersTenantId = resolveReqTenantId(req);
+        const isolirLedger = require('../../config/collectorIsolirLedger');
+        let allMappedCustomers = await billingManager.getCollectorCustomers(collectorId, month, year);
+        if (customersTenantId != null) {
+            await isolirLedger.prepareForCollectorView(
+                billingManager,
+                customersTenantId,
+                (allMappedCustomers || []).map((c) => c.id)
+            );
+            allMappedCustomers = await billingManager.getCollectorCustomers(collectorId, month, year);
+        }
+        const isolirIds =
+            customersTenantId != null
+                ? await isolirLedger.getIsolirCustomerIdSet(
+                      billingManager,
+                      customersTenantId,
+                      year,
+                      month
+                  )
+                : null;
+        const nonaktifIds =
+            customersTenantId != null
+                ? await isolirLedger.getNonaktifCustomerIdSet(
+                      billingManager,
+                      customersTenantId,
+                      year,
+                      allMappedCustomers || []
+                  )
+                : null;
+        let rows = filterCollectorCustomersForMobile(
+            allMappedCustomers,
+            statusFilter,
+            q,
+            areaFilter,
+            { isolirIds, nonaktifIds }
+        );
         if (locationStatus === 'tagged') {
             rows = rows.filter((c) => customerRowHasLocationTag(c));
         } else if (locationStatus === 'untagged') {
@@ -7352,7 +7441,25 @@ router.post('/collector/customer-isolir/:customerId', verifyToken, requireCollec
                 data: { customerId, details: result && result.results }
             });
         }
-        await billingManager.setCustomerStatusById(customerId, 'suspended', { skipRadiusSync: true });
+        const isolirTenantId = resolveReqTenantId(req);
+        await billingManager.setCustomerStatusById(customerId, 'suspended', {
+            skipRadiusSync: true,
+            isolirBy: `collector:${collectorId}`,
+            isolirReason: reason
+        });
+        if (isolirTenantId != null) {
+            try {
+                const isolirLedger = require('../../config/collectorIsolirLedger');
+                await isolirLedger.recordIsolir(billingManager, customerId, isolirTenantId, {
+                    by: `collector:${collectorId}`,
+                    reason
+                });
+            } catch (ledgerErr) {
+                logger.warn(
+                    `[mobile-adapter] isolir ledger: ${ledgerErr && ledgerErr.message}`
+                );
+            }
+        }
         return res.json({
             success: true,
             message: 'Pelanggan diisolir; notifikasi WA dikirim bila diaktifkan.',

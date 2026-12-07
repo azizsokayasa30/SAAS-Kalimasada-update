@@ -1,0 +1,321 @@
+/**
+ * Ledger isolir kolektor:
+ * - Angka Isolir menu utama = rekapan per bulan (tahun+bulan).
+ * - Setiap ganti bulan kalender, ledger bulan lalu di-roll ke Nonaktif
+ *   (status pelanggan suspended → inactive) agar Isolir bulan baru mulai dari 0.
+ * - Nonaktif = akumulasi tahunan (tidak di-reset tiap bulan).
+ * - Baris ledger bulan lama tetap ada sebagai histori Isolir.
+ */
+const logger = require('./logger');
+
+const TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS customer_isolir_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL,
+    tenant_id INTEGER NOT NULL DEFAULT 1,
+    year INTEGER NOT NULL,
+    month INTEGER NOT NULL,
+    isolir_at DATETIME NOT NULL DEFAULT (datetime('now','localtime')),
+    isolir_by TEXT,
+    reason TEXT,
+    rolled_to_nonaktif_at DATETIME,
+    created_at DATETIME DEFAULT (datetime('now','localtime')),
+    updated_at DATETIME DEFAULT (datetime('now','localtime')),
+    UNIQUE(customer_id, year, month, tenant_id)
+)`;
+
+let _tableReady = false;
+let _tablePromise = null;
+let _rolloverLocks = new Map();
+
+function getDb(billingManager) {
+    return billingManager && billingManager.db ? billingManager.db : null;
+}
+
+function calendarNow() {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() + 1 };
+}
+
+function periodKey(year, month) {
+    return year * 100 + month;
+}
+
+function ensureTable(billingManager) {
+    if (_tableReady) return Promise.resolve();
+    if (_tablePromise) return _tablePromise;
+    const db = getDb(billingManager);
+    if (!db) return Promise.reject(new Error('DB tidak siap untuk isolir ledger'));
+    _tablePromise = new Promise((resolve, reject) => {
+        db.run(TABLE_SQL, (err) => {
+            if (err) {
+                _tablePromise = null;
+                logger.error('[isolir-ledger] ensure table:', err.message);
+                return reject(err);
+            }
+            db.run(
+                'CREATE INDEX IF NOT EXISTS idx_isolir_ledger_tenant_ym ON customer_isolir_ledger(tenant_id, year, month)',
+                () => {
+                    db.run(
+                        'CREATE INDEX IF NOT EXISTS idx_isolir_ledger_customer ON customer_isolir_ledger(customer_id, tenant_id)',
+                        () => {
+                            _tableReady = true;
+                            resolve();
+                        }
+                    );
+                }
+            );
+        });
+    });
+    return _tablePromise;
+}
+
+function dbAll(db, sql, params = []) {
+    return new Promise((resolve, reject) => {
+        db.all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || [])));
+    });
+}
+
+function dbRun(db, sql, params = []) {
+    return new Promise((resolve, reject) => {
+        db.run(sql, params, function (err) {
+            if (err) reject(err);
+            else resolve(this);
+        });
+    });
+}
+
+/**
+ * Catat isolir untuk bulan kalender saat ini (atau periode yang diberikan).
+ * Idempotent per (customer, tenant, year, month).
+ */
+async function recordIsolir(billingManager, customerId, tenantId, opts = {}) {
+    const cid = parseInt(customerId, 10);
+    const tid = parseInt(tenantId, 10);
+    if (!Number.isFinite(cid) || cid <= 0 || !Number.isFinite(tid) || tid <= 0) return null;
+    await ensureTable(billingManager);
+    const db = getDb(billingManager);
+    const cal = calendarNow();
+    const year = Number.isFinite(Number(opts.year)) ? Number(opts.year) : cal.year;
+    const month = Number.isFinite(Number(opts.month)) ? Number(opts.month) : cal.month;
+    const reason = opts.reason != null ? String(opts.reason).trim().slice(0, 400) : null;
+    const isolirBy = opts.by != null ? String(opts.by).trim().slice(0, 120) : null;
+    await dbRun(
+        db,
+        `INSERT INTO customer_isolir_ledger
+            (customer_id, tenant_id, year, month, isolir_by, reason, rolled_to_nonaktif_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, datetime('now','localtime'))
+         ON CONFLICT(customer_id, year, month, tenant_id) DO UPDATE SET
+           isolir_by = COALESCE(excluded.isolir_by, customer_isolir_ledger.isolir_by),
+           reason = COALESCE(excluded.reason, customer_isolir_ledger.reason),
+           updated_at = datetime('now','localtime')`,
+        [cid, tid, year, month, isolirBy, reason]
+    );
+    return { customer_id: cid, tenant_id: tid, year, month };
+}
+
+/**
+ * Backfill: pelanggan yang masih suspended tanpa ledger "open" dicatat di bulan berjalan.
+ * Tidak langsung di-roll saat deploy — baru pindah Nonaktif saat ganti bulan berikutnya.
+ */
+async function backfillOpenSuspended(billingManager, tenantId, customerIds) {
+    const tid = parseInt(tenantId, 10);
+    if (!Number.isFinite(tid) || tid <= 0) return 0;
+    await ensureTable(billingManager);
+    const db = getDb(billingManager);
+    const ids = (customerIds || [])
+        .map((x) => parseInt(x, 10))
+        .filter((n) => Number.isFinite(n) && n > 0);
+    if (!ids.length) return 0;
+
+    const openRows = await dbAll(
+        db,
+        `SELECT customer_id FROM customer_isolir_ledger
+         WHERE tenant_id = ? AND rolled_to_nonaktif_at IS NULL`,
+        [tid]
+    );
+    const hasOpen = new Set(openRows.map((r) => Number(r.customer_id)));
+    const need = ids.filter((id) => !hasOpen.has(id));
+    if (!need.length) return 0;
+
+    const placeholders = need.map(() => '?').join(',');
+    const custRows = await dbAll(
+        db,
+        `SELECT id
+         FROM customers
+         WHERE tenant_id = ?
+           AND id IN (${placeholders})
+           AND LOWER(TRIM(COALESCE(status,''))) IN ('suspended','isolir')`,
+        [tid, ...need]
+    );
+
+    const cal = calendarNow();
+    let inserted = 0;
+    for (const row of custRows) {
+        await recordIsolir(billingManager, row.id, tid, {
+            year: cal.year,
+            month: cal.month,
+            by: 'backfill',
+            reason: 'Backfill isolir terbuka'
+        });
+        inserted += 1;
+    }
+    return inserted;
+}
+
+/**
+ * Roll semua ledger sebelum bulan kalender berjalan → Nonaktif.
+ * Pelanggan yang masih suspended diubah ke inactive.
+ */
+async function ensureMonthRollover(billingManager, tenantId) {
+    const tid = parseInt(tenantId, 10);
+    if (!Number.isFinite(tid) || tid <= 0) return { rolled: 0 };
+    const existing = _rolloverLocks.get(tid);
+    if (existing) return existing;
+
+    const job = (async () => {
+        await ensureTable(billingManager);
+        const db = getDb(billingManager);
+        const cal = calendarNow();
+        const curKey = periodKey(cal.year, cal.month);
+        const pending = await dbAll(
+            db,
+            `SELECT id, customer_id, year, month
+             FROM customer_isolir_ledger
+             WHERE tenant_id = ?
+               AND rolled_to_nonaktif_at IS NULL
+               AND (year * 100 + month) < ?`,
+            [tid, curKey]
+        );
+        if (!pending.length) return { rolled: 0 };
+
+        const customerIds = [...new Set(pending.map((r) => Number(r.customer_id)).filter(Boolean))];
+        await dbRun(
+            db,
+            `UPDATE customer_isolir_ledger
+             SET rolled_to_nonaktif_at = datetime('now','localtime'),
+                 updated_at = datetime('now','localtime')
+             WHERE tenant_id = ?
+               AND rolled_to_nonaktif_at IS NULL
+               AND (year * 100 + month) < ?`,
+            [tid, curKey]
+        );
+
+        let inactivated = 0;
+        for (const cid of customerIds) {
+            try {
+                const customer = await billingManager.getCustomerById(cid);
+                if (!customer) continue;
+                const st = String(customer.status || '')
+                    .toLowerCase()
+                    .trim();
+                if (st !== 'suspended' && st !== 'isolir') continue;
+                await billingManager.setCustomerStatusById(cid, 'inactive', {
+                    skipIsolirLedger: true
+                });
+                inactivated += 1;
+            } catch (e) {
+                logger.warn(
+                    `[isolir-ledger] gagal set inactive customer=${cid}: ${e && e.message}`
+                );
+            }
+        }
+        logger.info(
+            `[isolir-ledger] rollover tenant=${tid} ledger=${pending.length} inactive=${inactivated} before=${cal.year}-${cal.month}`
+        );
+        return { rolled: pending.length, inactivated };
+    })().finally(() => {
+        _rolloverLocks.delete(tid);
+    });
+
+    _rolloverLocks.set(tid, job);
+    return job;
+}
+
+async function prepareForCollectorView(billingManager, tenantId, mappedCustomerIds) {
+    const tid = parseInt(tenantId, 10);
+    if (!Number.isFinite(tid) || tid <= 0) return;
+    const ids = (mappedCustomerIds || [])
+        .map((x) => parseInt(x, 10))
+        .filter((n) => Number.isFinite(n) && n > 0);
+    try {
+        await backfillOpenSuspended(billingManager, tid, ids);
+        await ensureMonthRollover(billingManager, tid);
+    } catch (e) {
+        logger.warn(`[isolir-ledger] prepareForCollectorView: ${e && e.message}`);
+    }
+}
+
+async function getIsolirCustomerIdSet(billingManager, tenantId, year, month) {
+    const tid = parseInt(tenantId, 10);
+    const y = parseInt(year, 10);
+    const m = parseInt(month, 10);
+    if (!Number.isFinite(tid) || !Number.isFinite(y) || !Number.isFinite(m)) {
+        return new Set();
+    }
+    await ensureTable(billingManager);
+    const db = getDb(billingManager);
+    const rows = await dbAll(
+        db,
+        `SELECT customer_id FROM customer_isolir_ledger
+         WHERE tenant_id = ? AND year = ? AND month = ?`,
+        [tid, y, m]
+    );
+    return new Set(rows.map((r) => Number(r.customer_id)).filter((n) => Number.isFinite(n)));
+}
+
+/**
+ * Nonaktif tahunan: pelanggan status inactive di pool + yang di-roll ke nonaktif
+ * pada tahun tsb dan masih inactive (rekapan tahun, tidak reset tiap bulan).
+ */
+async function getNonaktifCustomerIdSet(billingManager, tenantId, year, mappedCustomers) {
+    const tid = parseInt(tenantId, 10);
+    const y = parseInt(year, 10);
+    const list = mappedCustomers || [];
+    const inactiveNow = new Set(
+        list
+            .filter((c) => {
+                const st = String(c.status || '')
+                    .toLowerCase()
+                    .trim();
+                return st === 'inactive' || st === 'nonaktif';
+            })
+            .map((c) => Number(c.id))
+            .filter((n) => Number.isFinite(n))
+    );
+
+    if (!Number.isFinite(tid) || !Number.isFinite(y)) return inactiveNow;
+
+    await ensureTable(billingManager);
+    const db = getDb(billingManager);
+    const rows = await dbAll(
+        db,
+        `SELECT DISTINCT customer_id FROM customer_isolir_ledger
+         WHERE tenant_id = ?
+           AND year = ?
+           AND rolled_to_nonaktif_at IS NOT NULL`,
+        [tid, y]
+    );
+    for (const r of rows) {
+        const id = Number(r.customer_id);
+        // Hanya yang masih nonaktif — kalau sudah diaktifkan lagi, keluar dari tab Nonaktif.
+        if (Number.isFinite(id) && inactiveNow.has(id)) {
+            inactiveNow.add(id);
+        }
+    }
+    // inactiveNow sudah berisi semua status inactive; ledger rolled tahun ini
+    // hanya untuk memastikan histori tahun ikut (subset). Hasil = semua inactive di pool
+    // pada tahun berjalan (akumulasi, tidak di-reset bulanan).
+    return inactiveNow;
+}
+
+module.exports = {
+    ensureTable,
+    recordIsolir,
+    backfillOpenSuspended,
+    ensureMonthRollover,
+    prepareForCollectorView,
+    getIsolirCustomerIdSet,
+    getNonaktifCustomerIdSet,
+    calendarNow
+};

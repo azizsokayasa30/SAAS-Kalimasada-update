@@ -200,6 +200,7 @@ const TENANT_SCOPED_TABLES = [
     // Operasional & HR
     'installation_jobs', 'installation_job_status_history', 'trouble_reports',
     'employees', 'employee_attendance', 'employee_payroll', 'employee_leave_requests',
+    'customer_isolir_ledger',
     'attendance_branches', 'attendance_settings', 'attendance_shifts',
     // Gudang
     'warehouse_items', 'warehouse_inbound_batches', 'warehouse_units',
@@ -795,6 +796,7 @@ async function purgeTenantBillingData(tenantId) {
         [`DELETE FROM employee_attendance WHERE employee_id IN (SELECT id FROM employees WHERE tenant_id = ?)`, [tid]],
         [`DELETE FROM employee_payroll WHERE employee_id IN (SELECT id FROM employees WHERE tenant_id = ?)`, [tid]],
         [`DELETE FROM employee_leave_requests WHERE employee_id IN (SELECT id FROM employees WHERE tenant_id = ?)`, [tid]],
+        [`DELETE FROM customer_isolir_ledger WHERE tenant_id = ?`, [tid]],
         // ODP / router
         [`DELETE FROM odp_connections WHERE from_odp_id IN (SELECT id FROM odps WHERE tenant_id = ?) OR to_odp_id IN (SELECT id FROM odps WHERE tenant_id = ?)`, [tid, tid]],
         [`DELETE FROM static_ip_pools WHERE router_id IN (SELECT id FROM routers WHERE tenant_id = ?)`, [tid]],

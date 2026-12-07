@@ -740,9 +740,10 @@ const { deleteCustomerRecord } = require('../utils/customerDelete');
         }
 
         async setCustomerStatusById(id, status, options = {}) {
+            const billingSelf = this;
             return new Promise(async (resolve, reject) => {
                 try {
-                    const existing = await this.getCustomerById(id);
+                    const existing = await billingSelf.getCustomerById(id);
                     if (!existing) return reject(new Error('Customer not found'));
                     if (!options.allowMasterSync) {
                         try {
@@ -764,7 +765,7 @@ const { deleteCustomerRecord } = require('../utils/customerDelete');
                         ? `UPDATE customers SET status = ?, suspend_reason = NULL WHERE id = ?`
                         : `UPDATE customers SET status = ? WHERE id = ?`;
                     const params = clearSuspendReason ? [nextStatus, id] : [nextStatus, id];
-                    this.db.run(sql, params, async (err) => {
+                    billingSelf.db.run(sql, params, async (err) => {
                         if (err) return reject(err);
                         try {
                             logger.info(`[BILLING] setCustomerStatusById: id=${id}, username=${existing.username}, from=${oldStatus} -> to=${nextStatus}`);
@@ -772,7 +773,7 @@ const { deleteCustomerRecord } = require('../utils/customerDelete');
                             // Auto-sync hanya untuk perubahan status langsung dari billing.
                             // Orchestrator isolir/restore memakai skipRadiusSync agar aksi jaringan tidak dobel.
                             if (!skipRadiusSync) {
-                                await this._autoSyncStatusToRadius(existing, oldStatus, nextStatus);
+                                await billingSelf._autoSyncStatusToRadius(existing, oldStatus, nextStatus);
                             }
                             // Static IP: sync allow/block pool ke MikroTik saat status berubah
                             if (String(oldStatus || '') !== String(nextStatus || '')) {
@@ -796,6 +797,34 @@ const { deleteCustomerRecord } = require('../utils/customerDelete');
                                     cfn.notifyCustomerIsolir(Number(id), existing.name || '');
                                 } catch (_) {}
                             });
+                            if (!(options && options.skipIsolirLedger)) {
+                                setImmediate(() => {
+                                    try {
+                                        const ledger = require('./collectorIsolirLedger');
+                                        const tenantId =
+                                            existing.tenant_id != null
+                                                ? Number(existing.tenant_id)
+                                                : null;
+                                        if (tenantId) {
+                                            ledger
+                                                .recordIsolir(billingSelf, Number(id), tenantId, {
+                                                    by: options && options.isolirBy
+                                                        ? String(options.isolirBy)
+                                                        : 'system',
+                                                    reason:
+                                                        options && options.isolirReason
+                                                            ? String(options.isolirReason)
+                                                            : 'Status isolir'
+                                                })
+                                                .catch((e) => {
+                                                    logger.warn(
+                                                        `[BILLING] isolir ledger: ${e && e.message}`
+                                                    );
+                                                });
+                                        }
+                                    } catch (_) {}
+                                });
+                            }
                         }
                         resolve({ id, status: nextStatus });
                     });
