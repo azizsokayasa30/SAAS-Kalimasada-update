@@ -138,10 +138,22 @@ function notifyLeaveDecision(technicianId, leaveRequestId, approved, bodyText) {
     );
 }
 
+/** Admin menyetujui / menolak lembur — teknisi lihat di polling notifikasi mobile. */
+function notifyOvertimeDecision(technicianId, overtimeRequestId, approved, bodyText) {
+    const tid = parseInt(technicianId, 10);
+    if (!Number.isFinite(tid) || tid <= 0 || overtimeRequestId == null || overtimeRequestId === '') {
+        return Promise.resolve();
+    }
+    const title = approved ? 'Lembur disetujui' : 'Lembur ditolak';
+    const body = bodyText != null ? String(bodyText).trim().slice(0, 500) : null;
+    return upsertTaskNotification(tid, 'OVERTIME', String(overtimeRequestId), title, body);
+}
+
 module.exports = {
     upsertTaskNotification,
     notifyInstallationJob,
     notifyTroubleTicket,
     pruneLeaveNotificationsOlderThanDays,
-    notifyLeaveDecision
+    notifyLeaveDecision,
+    notifyOvertimeDecision
 };

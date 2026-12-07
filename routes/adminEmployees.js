@@ -8,7 +8,7 @@ const billingManager = require('../config/billing');
 const { tenantIdForInsert, tenantSqlFromRequest } = require('../config/platform/tenantSqlHelpers');
 const { attachTenantAppSettings } = require('../config/platform/tenantAppSettings');
 const { getSettingsWithCache } = require('../config/settingsManager');
-const { notifyLeaveDecision } = require('../config/technicianFieldNotifications');
+const { notifyLeaveDecision, notifyOvertimeDecision } = require('../config/technicianFieldNotifications');
 const logger = require('../config/logger');
 
 let _activeTenantSql = null;
@@ -105,6 +105,24 @@ function pushLeaveDecisionToTechnician(leaveRow, leaveDbId, approved) {
         }
         notifyLeaveDecision(techId, leaveDbId, approved, detail).catch((e) => {
             logger.error('[admin-employees] leave notify:', e && e.message);
+        });
+    });
+}
+
+function pushOvertimeDecisionToTechnician(otRow, otDbId, approved) {
+    if (!otRow || !otDbId) return;
+    const detail = `${otRow.overtime_date} ${otRow.start_time}–${otRow.end_time} (${otRow.duration_hours || 0} jam). ${otRow.reason || ''}`.trim();
+    findTechnicianIdForEmployee(otRow.employee_id, (err, techId) => {
+        if (err) {
+            logger.error('[admin-employees] overtime notify lookup technician:', err);
+            return;
+        }
+        if (!techId) {
+            logger.warn('[admin-employees] overtime notify: no technician match for employee_id', otRow.employee_id);
+            return;
+        }
+        notifyOvertimeDecision(techId, otDbId, approved, detail).catch((e) => {
+            logger.error('[admin-employees] overtime notify:', e && e.message);
         });
     });
 }
@@ -206,6 +224,13 @@ router.get('/reports', (req, res) => {
 router.get('/leave-requests', (req, res) => {
     res.render('admin/employees/leave-requests', {
         page: 'employee-leave-requests',
+        settings: req.tenantSettings || getSettingsWithCache()
+    });
+});
+
+router.get('/overtime-requests', (req, res) => {
+    res.render('admin/employees/overtime-requests', {
+        page: 'employee-overtime-requests',
         settings: req.tenantSettings || getSettingsWithCache()
     });
 });
@@ -722,6 +747,118 @@ router.put('/api/leave-requests/:id/reject', (req, res) => {
                 if (updateErr) return res.status(500).json({ success: false, error: updateErr.message });
                 res.json({ success: true, message: 'Permintaan ditolak' });
                 pushLeaveDecisionToTechnician(row, parseInt(id, 10), false);
+            }
+        );
+    });
+});
+
+// ==========================================
+// API ROUTES - OVERTIME REQUESTS
+// ==========================================
+
+router.get('/api/overtime-requests', (req, res) => {
+    const { status } = req.query;
+    let query = `
+        SELECT ot.*, e.nama_lengkap, e.nik
+        FROM employee_overtime_requests ot
+        JOIN employees e ON ot.employee_id = e.id
+        WHERE 1=1${tAnd('e')}
+    `;
+    const values = [];
+
+    if (status && ['pending', 'approved', 'rejected'].includes(status)) {
+        query += ' AND ot.status = ?';
+        values.push(status);
+    }
+
+    query += ' ORDER BY CASE ot.status WHEN "pending" THEN 0 ELSE 1 END, ot.created_at DESC';
+
+    db.all(query, values, (err, rows) => {
+        if (err) return res.status(500).json({ success: false, error: err.message });
+        res.json({ success: true, data: rows || [] });
+    });
+});
+
+router.put('/api/overtime-requests/:id/approve', (req, res) => {
+    const { id } = req.params;
+    const { approval_notes, approved_by } = req.body || {};
+
+    db.get('SELECT * FROM employee_overtime_requests WHERE id = ?' + tAnd(''), [id], (err, otReq) => {
+        if (err) return res.status(500).json({ success: false, error: err.message });
+        if (!otReq) return res.status(404).json({ success: false, error: 'Permintaan tidak ditemukan' });
+        if (otReq.status !== 'pending') {
+            return res.status(400).json({ success: false, error: 'Permintaan sudah diproses sebelumnya' });
+        }
+
+        const notesSuffix = approval_notes ? ` (${approval_notes})` : '';
+        const overtimeNote = `[LEMBUR] ${otReq.start_time}-${otReq.end_time} (${otReq.duration_hours || 0} jam) ${otReq.reason || '-'}${notesSuffix}`;
+        const attendanceTenantId = otReq.tenant_id != null
+            ? Number(otReq.tenant_id)
+            : tenantIdForInsert();
+
+        db.serialize(() => {
+            db.run('BEGIN TRANSACTION');
+            db.run(
+                `UPDATE employee_overtime_requests
+                 SET status = 'approved', approved_by = ?, approved_at = datetime('now','localtime'), approval_notes = ?, updated_at = datetime('now','localtime')
+                 WHERE id = ?${tAnd('')}`,
+                [approved_by || null, approval_notes || null, id],
+                function (updateErr) {
+                    if (updateErr) {
+                        db.run('ROLLBACK');
+                        return res.status(500).json({ success: false, error: updateErr.message });
+                    }
+
+                    // Catat catatan lembur di absensi hari itu tanpa menimpa jam masuk/pulang.
+                    db.run(
+                        `INSERT INTO employee_attendance (employee_id, date, status, notes, tenant_id)
+                         VALUES (?, ?, 'hadir', ?, ?)
+                         ON CONFLICT(employee_id, date) DO UPDATE SET
+                           notes = TRIM(COALESCE(employee_attendance.notes, '') || CASE
+                             WHEN COALESCE(employee_attendance.notes, '') = '' THEN ''
+                             ELSE char(10)
+                           END || excluded.notes),
+                           tenant_id = excluded.tenant_id,
+                           updated_at = datetime('now','localtime')`,
+                        [otReq.employee_id, otReq.overtime_date, overtimeNote, attendanceTenantId],
+                        (attendanceErr) => {
+                            if (attendanceErr) {
+                                db.run('ROLLBACK');
+                                return res.status(500).json({ success: false, error: attendanceErr.message });
+                            }
+                            db.run('COMMIT', (commitErr) => {
+                                if (commitErr) return res.status(500).json({ success: false, error: commitErr.message });
+                                res.json({ success: true, message: 'Lembur disetujui dan dicatat di absensi' });
+                                pushOvertimeDecisionToTechnician(otReq, parseInt(id, 10), true);
+                            });
+                        }
+                    );
+                }
+            );
+        });
+    });
+});
+
+router.put('/api/overtime-requests/:id/reject', (req, res) => {
+    const { id } = req.params;
+    const { approval_notes, approved_by } = req.body || {};
+
+    db.get('SELECT * FROM employee_overtime_requests WHERE id = ?' + tAnd(''), [id], (err, row) => {
+        if (err) return res.status(500).json({ success: false, error: err.message });
+        if (!row) return res.status(404).json({ success: false, error: 'Permintaan tidak ditemukan' });
+        if (row.status !== 'pending') {
+            return res.status(400).json({ success: false, error: 'Permintaan sudah diproses sebelumnya' });
+        }
+
+        db.run(
+            `UPDATE employee_overtime_requests
+             SET status = 'rejected', approved_by = ?, approved_at = datetime('now','localtime'), approval_notes = ?, updated_at = datetime('now','localtime')
+             WHERE id = ?${tAnd('')}`,
+            [approved_by || null, approval_notes || null, id],
+            function (updateErr) {
+                if (updateErr) return res.status(500).json({ success: false, error: updateErr.message });
+                res.json({ success: true, message: 'Permintaan lembur ditolak' });
+                pushOvertimeDecisionToTechnician(row, parseInt(id, 10), false);
             }
         );
     });

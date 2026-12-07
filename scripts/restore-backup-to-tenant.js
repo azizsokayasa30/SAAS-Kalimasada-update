@@ -87,6 +87,7 @@ const IMPORT_ORDER = [
     'collector_field_notifications',
     'employee_attendance',
     'employee_leave_requests',
+    'employee_overtime_requests',
     'employee_payroll',
     'network_segments',
     'odp_connections',

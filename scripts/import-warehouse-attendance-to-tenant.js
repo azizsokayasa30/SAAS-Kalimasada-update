@@ -39,6 +39,7 @@ const IMPORT_TABLES = [
     'warehouse_units',
     'employee_attendance',
     'employee_leave_requests',
+    'employee_overtime_requests',
     'employee_payroll',
 ];
 
@@ -280,6 +281,7 @@ async function purgeModuleTables(db, tenantId) {
     const purgeOrder = [
         'employee_attendance',
         'employee_leave_requests',
+        'employee_overtime_requests',
         'employee_payroll',
         'warehouse_units',
         'warehouse_inbound_batches',

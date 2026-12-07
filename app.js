@@ -521,6 +521,24 @@ const employeeSync = {
                     updated_at DATETIME DEFAULT (datetime('now','localtime')),
                     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
                 )`,
+                `CREATE TABLE IF NOT EXISTS employee_overtime_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    employee_id INTEGER NOT NULL,
+                    overtime_date DATE NOT NULL,
+                    start_time TEXT NOT NULL,
+                    end_time TEXT NOT NULL,
+                    duration_hours REAL NOT NULL DEFAULT 0,
+                    reason TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
+                    requested_by TEXT,
+                    approved_by TEXT,
+                    approved_at DATETIME,
+                    approval_notes TEXT,
+                    tenant_id INTEGER NOT NULL DEFAULT 1,
+                    created_at DATETIME DEFAULT (datetime('now','localtime')),
+                    updated_at DATETIME DEFAULT (datetime('now','localtime')),
+                    FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
+                )`,
                 `CREATE TABLE IF NOT EXISTS customer_isolir_ledger (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     customer_id INTEGER NOT NULL,

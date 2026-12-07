@@ -473,7 +473,7 @@ function matchesCollectorPelangganAktif(c) {
  * paid = Lunas; baru = no_invoice; total = aktif + nonaktif + baru.
  *
  * opts.isolirIds / opts.nonaktifIds: Set dari ledger bulanan/tahunan (opsional).
- * Isolir = rekapan bulan periode (ledger), fallback status suspended bila set kosong.
+ * Isolir = ledger terbuka (jendela 2 bulan → Nonaktif), fallback status suspended bila set null.
  * Nonaktif = akumulasi tahun (ledger rolled + status inactive).
  */
 function filterCollectorCustomersForMobile(allMappedCustomers, statusFilter, q, areaFilter, opts = {}) {
@@ -500,7 +500,7 @@ function filterCollectorCustomersForMobile(allMappedCustomers, statusFilter, q, 
         if (isolirIds && isolirIds.size > 0) {
             customers = customers.filter((c) => isolirIds.has(Number(c.id)));
         } else if (isolirIds && isolirIds.size === 0) {
-            // Ledger bulan ini kosong (setelah ganti bulan) → daftar Isolir kosong.
+            // Tidak ada Isolir terbuka dalam jendela 2 bulan → daftar Isolir kosong.
             customers = [];
         } else {
             customers = customers.filter((c) => collectorCustomerIsIsolir(c));
@@ -3826,6 +3826,156 @@ router.get('/leave-requests/recent', verifyToken, requireTechnician, (req, res) 
     );
 });
 
+function parseHhMmToMinutes(raw) {
+    const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(raw || '').trim());
+    if (!m) return null;
+    return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+}
+
+/** Lembur dari app teknisi → `employee_overtime_requests` (pending), tampil di admin /employees/overtime-requests */
+router.post('/overtime-request', verifyToken, requireTechnician, (req, res) => {
+    const body = req.body || {};
+    const overtimeDate = body.overtime_date != null ? String(body.overtime_date).trim().slice(0, 10) : '';
+    const startTime = body.start_time != null ? String(body.start_time).trim().slice(0, 5) : '';
+    const endTime = body.end_time != null ? String(body.end_time).trim().slice(0, 5) : '';
+    const reason = body.reason != null ? String(body.reason).trim() : '';
+
+    const ymd = /^\d{4}-\d{2}-\d{2}$/;
+    if (!ymd.test(overtimeDate)) {
+        return res.status(400).json({ success: false, message: 'Format tanggal wajib YYYY-MM-DD' });
+    }
+    const startMin = parseHhMmToMinutes(startTime);
+    const endMin = parseHhMmToMinutes(endTime);
+    if (startMin == null || endMin == null) {
+        return res.status(400).json({ success: false, message: 'Jam mulai/selesai wajib format HH:MM' });
+    }
+    if (endMin <= startMin) {
+        return res.status(400).json({ success: false, message: 'Jam selesai harus setelah jam mulai' });
+    }
+    if (!reason) {
+        return res.status(400).json({ success: false, message: 'Alasan wajib diisi' });
+    }
+    const durationHours = Math.round(((endMin - startMin) / 60) * 100) / 100;
+    if (durationHours <= 0 || durationHours > 24) {
+        return res.status(400).json({ success: false, message: 'Durasi lembur tidak valid' });
+    }
+
+    const variants = phoneVariantsForEmployeeLookup(req.user.phone || req.user.username || '');
+    if (!variants.length) {
+        return res.status(400).json({
+            success: false,
+            message: 'Nomor HP login tidak cocok dengan data karyawan (employees.no_hp). Hubungi admin.'
+        });
+    }
+    const tenantId = resolveReqTenantId(req);
+    if (tenantId == null) {
+        return res.status(400).json({ success: false, message: 'Konteks tenant wajib' });
+    }
+    const requestedBy = [req.user.phone, req.user.username].filter(Boolean).join(' / ') || 'mobile';
+    const ph = variants.map(() => '?').join(',');
+    db.get(
+        `SELECT id FROM employees
+         WHERE tenant_id = ?
+           AND (status IS NULL OR LOWER(TRIM(status)) = 'aktif')
+           AND TRIM(no_hp) IN (${ph})
+         LIMIT 1`,
+        [tenantId, ...variants],
+        (empErr, empRow) => {
+            if (empErr) {
+                logger.error('[mobile-adapter] overtime-request employee', empErr);
+                return res.status(500).json({ success: false, message: empErr.message });
+            }
+            const eid = empRow && empRow.id != null ? parseInt(empRow.id, 10) : NaN;
+            if (!Number.isFinite(eid) || eid <= 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Karyawan tidak ditemukan. Pastikan no_hp di data karyawan sama dengan nomor login teknisi.'
+                });
+            }
+            const query = `
+                INSERT INTO employee_overtime_requests
+                    (employee_id, overtime_date, start_time, end_time, duration_hours, reason, requested_by, status, tenant_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+            `;
+            db.run(
+                query,
+                [eid, overtimeDate, startTime, endTime, durationHours, reason, requestedBy, tenantId],
+                function (insErr) {
+                    if (insErr) {
+                        logger.error('[mobile-adapter] overtime-request insert', insErr);
+                        return res.status(500).json({ success: false, message: insErr.message });
+                    }
+                    logger.info('[mobile-adapter] overtime-request ok', {
+                        id: this.lastID,
+                        employee_id: eid,
+                        tenant_id: tenantId,
+                        overtime_date: overtimeDate,
+                        start_time: startTime,
+                        end_time: endTime,
+                        duration_hours: durationHours
+                    });
+                    return res.json({
+                        success: true,
+                        id: this.lastID,
+                        duration_hours: durationHours,
+                        message: 'Permintaan lembur dikirim. Menunggu persetujuan admin.'
+                    });
+                }
+            );
+        }
+    );
+});
+
+/** Riwayat lembur yang sudah diproses admin (30 hari) — tampil di halaman absensi mobile */
+router.get('/overtime-requests/recent', verifyToken, requireTechnician, (req, res) => {
+    const tenantId = resolveReqTenantId(req);
+    if (tenantId == null) {
+        return res.status(400).json({ success: false, message: 'Konteks tenant wajib' });
+    }
+    const variants = phoneVariantsForEmployeeLookup(req.user.phone || req.user.username || '');
+    if (!variants.length) {
+        return res.json({ success: true, data: [], employee_matched: false });
+    }
+    const ph = variants.map(() => '?').join(',');
+    db.get(
+        `SELECT id FROM employees
+         WHERE tenant_id = ?
+           AND (status IS NULL OR LOWER(TRIM(status)) = 'aktif')
+           AND TRIM(no_hp) IN (${ph})
+         LIMIT 1`,
+        [tenantId, ...variants],
+        (empErr, empRow) => {
+            if (empErr) {
+                logger.error('[mobile-adapter] overtime-requests/recent employee', empErr);
+                return res.status(500).json({ success: false, message: empErr.message });
+            }
+            const eid = empRow && empRow.id != null ? parseInt(empRow.id, 10) : NaN;
+            if (!Number.isFinite(eid) || eid <= 0) {
+                return res.json({ success: true, data: [], employee_matched: false });
+            }
+            db.all(
+                `SELECT id, overtime_date, start_time, end_time, duration_hours, reason, status,
+                        approved_at, approval_notes, created_at
+                 FROM employee_overtime_requests
+                 WHERE employee_id = ?
+                   AND tenant_id = ?
+                   AND status IN ('approved', 'rejected')
+                   AND datetime(COALESCE(approved_at, updated_at, created_at)) >= datetime('now','localtime', '-30 days')
+                 ORDER BY datetime(COALESCE(approved_at, updated_at)) DESC
+                 LIMIT 50`,
+                [eid, tenantId],
+                (qErr, rows) => {
+                    if (qErr) {
+                        logger.error('[mobile-adapter] overtime-requests/recent', qErr);
+                        return res.status(500).json({ success: false, message: qErr.message });
+                    }
+                    res.json({ success: true, employee_matched: true, data: rows || [] });
+                }
+            );
+        }
+    );
+});
+
 // --- Dashboard stats ---
 router.get('/dashboard', verifyToken, allowFieldOps, (req, res) => {
     // Capture tenant sync sebelum sqlite callback (ALS tidak ikut ke callback).
@@ -6887,7 +7037,7 @@ router.get('/collector/overview', verifyToken, requireCollector, async (req, res
         const totalPelangganAktif = aktifCount + nonaktifCount + baruCount;
         const belumBayarCount = list.filter((c) => matchesAdminBelumLunasFromPaymentStatus(c)).length;
         const lunasCount = list.filter((c) => matchesAdminLunasFromPaymentStatus(c)).length;
-        // Isolir menu utama = rekapan bulan periode (ledger). Ganti bulan → bulan baru mulai 0.
+        // Isolir menu utama = ledger terbuka (jarak 2 bulan baru ke Nonaktif).
         const isolirCount = [...isolirIds].filter((id) => poolIdSet.has(id)).length;
         const priorityCustomers = list
             .filter((c) => matchesAdminBelumLunasFromPaymentStatus(c) && !collectorCustomerIsIsolir(c))

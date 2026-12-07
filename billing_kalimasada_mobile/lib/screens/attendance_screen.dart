@@ -24,6 +24,28 @@ class _LeaveSheetModel {
   }
 }
 
+/// State mutable untuk bottom sheet lembur (bukan `State` widget).
+class _OvertimeSheetModel {
+  _OvertimeSheetModel()
+    : dateDisplay = TextEditingController(),
+      startDisplay = TextEditingController(),
+      endDisplay = TextEditingController();
+
+  DateTime? overtimeDate;
+  TimeOfDay? startTime;
+  TimeOfDay? endTime;
+  bool submitting = false;
+  final TextEditingController dateDisplay;
+  final TextEditingController startDisplay;
+  final TextEditingController endDisplay;
+
+  void dispose() {
+    dateDisplay.dispose();
+    startDisplay.dispose();
+    endDisplay.dispose();
+  }
+}
+
 class AttendanceScreen extends StatefulWidget {
   const AttendanceScreen({super.key});
 
@@ -53,6 +75,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   /// Izin/cuti yang sudah diproses admin (30 hari), dari API `leave-requests/recent`.
   List<Map<String, dynamic>> _recentLeaves = [];
+
+  /// Lembur yang sudah diproses admin (30 hari), dari API `overtime-requests/recent`.
+  List<Map<String, dynamic>> _recentOvertimes = [];
 
   // Admin-style blue palette.
   static const Color bgColor = Colors.white;
@@ -185,6 +210,23 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           }
         } catch (_) {
           _recentLeaves = [];
+        }
+      }
+      final overtimeRes = await ApiClient.get(
+        '/api/mobile-adapter/overtime-requests/recent',
+      );
+      if (overtimeRes.statusCode == 200) {
+        try {
+          final otJson = jsonDecode(overtimeRes.body) as Map<String, dynamic>;
+          if (otJson['success'] == true && otJson['data'] is List) {
+            _recentOvertimes = (otJson['data'] as List)
+                .map((e) => Map<String, dynamic>.from(e as Map))
+                .toList();
+          } else {
+            _recentOvertimes = [];
+          }
+        } catch (_) {
+          _recentOvertimes = [];
         }
       }
       if (res.statusCode == 200) {
@@ -883,6 +925,373 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     });
   }
 
+  String _formatTimeOfDay(TimeOfDay t) {
+    final h = t.hour.toString().padLeft(2, '0');
+    final m = t.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  void _showOvertimeRequestForm(BuildContext context) {
+    final reasonController = TextEditingController();
+    final messenger = ScaffoldMessenger.of(context);
+    final sheetDateFmt = DateFormat('dd/MM/yyyy');
+    final apiDateFmt = DateFormat('yyyy-MM-dd');
+    final model = _OvertimeSheetModel();
+    final today = DateTime.now();
+    model.overtimeDate = DateTime(today.year, today.month, today.day);
+    model.dateDisplay.text = sheetDateFmt.format(model.overtimeDate!);
+    var sheetClosed = false;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: bgColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            Future<void> submit() async {
+              final reason = reasonController.text.trim();
+              if (model.overtimeDate == null ||
+                  model.startTime == null ||
+                  model.endTime == null ||
+                  reason.isEmpty) {
+                messenger.showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Lengkapi tanggal, jam mulai, jam selesai, dan alasan.',
+                    ),
+                    backgroundColor: Colors.red,
+                  ),
+                );
+                return;
+              }
+              final startMin =
+                  model.startTime!.hour * 60 + model.startTime!.minute;
+              final endMin = model.endTime!.hour * 60 + model.endTime!.minute;
+              if (endMin <= startMin) {
+                messenger.showSnackBar(
+                  const SnackBar(
+                    content: Text('Jam selesai harus setelah jam mulai.'),
+                    backgroundColor: Colors.red,
+                  ),
+                );
+                return;
+              }
+              setModalState(() => model.submitting = true);
+              try {
+                final res = await ApiClient.post(
+                  '/api/mobile-adapter/overtime-request',
+                  {
+                    'overtime_date': apiDateFmt.format(model.overtimeDate!),
+                    'start_time': _formatTimeOfDay(model.startTime!),
+                    'end_time': _formatTimeOfDay(model.endTime!),
+                    'reason': reason,
+                  },
+                );
+                if (res.statusCode != 200) {
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text('Server ${res.statusCode}'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                  return;
+                }
+                final Map<String, dynamic> json;
+                try {
+                  json = ApiClient.decodeJsonObject(
+                    res,
+                    debugLabel: 'lembur',
+                  );
+                } on FormatException catch (e) {
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text('Respons tidak valid: $e'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                  return;
+                }
+                if (json['success'] == true) {
+                  if (sheetContext.mounted) Navigator.pop(sheetContext);
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        json['message']?.toString() ??
+                            'Permintaan dikirim. Admin dapat menyetujui di halaman Permintaan Lembur.',
+                      ),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                  _log(
+                    'Lembur dikirim: ${apiDateFmt.format(model.overtimeDate!)} ${_formatTimeOfDay(model.startTime!)}–${_formatTimeOfDay(model.endTime!)}',
+                  );
+                  await _fetchStatus();
+                } else {
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        json['message']?.toString() ?? 'Gagal mengirim',
+                      ),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+              } catch (e) {
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text('Gagal mengirim: $e'),
+                    backgroundColor: Colors.red,
+                  ),
+                );
+              } finally {
+                if (!sheetClosed && sheetContext.mounted) {
+                  setModalState(() => model.submitting = false);
+                }
+              }
+            }
+
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
+                left: 24,
+                right: 24,
+                top: 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Formulir Lembur',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: primaryDark,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Permintaan masuk ke admin untuk disetujui atau ditolak.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: textSecondary.withValues(alpha: 0.9),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    TextFormField(
+                      readOnly: true,
+                      style: const TextStyle(color: textMain),
+                      controller: model.dateDisplay,
+                      decoration: InputDecoration(
+                        labelText: 'Tanggal lembur',
+                        labelStyle: const TextStyle(color: textSecondary),
+                        prefixIcon: const Icon(
+                          Icons.calendar_today,
+                          color: iconColor,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(
+                            color: primaryDark,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                      onTap: model.submitting
+                          ? null
+                          : () async {
+                              final d = await showDatePicker(
+                                context: sheetContext,
+                                initialDate:
+                                    model.overtimeDate ?? DateTime.now(),
+                                firstDate: DateTime.now().subtract(
+                                  const Duration(days: 7),
+                                ),
+                                lastDate: DateTime.now().add(
+                                  const Duration(days: 30),
+                                ),
+                              );
+                              if (d != null) {
+                                setModalState(() {
+                                  model.overtimeDate = d;
+                                  model.dateDisplay.text = sheetDateFmt.format(
+                                    d,
+                                  );
+                                });
+                              }
+                            },
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            readOnly: true,
+                            style: const TextStyle(color: textMain),
+                            controller: model.startDisplay,
+                            decoration: InputDecoration(
+                              labelText: 'Jam mulai',
+                              labelStyle: const TextStyle(
+                                color: textSecondary,
+                              ),
+                              prefixIcon: const Icon(
+                                Icons.schedule,
+                                color: iconColor,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: primaryDark,
+                                  width: 2,
+                                ),
+                              ),
+                            ),
+                            onTap: model.submitting
+                                ? null
+                                : () async {
+                                    final t = await showTimePicker(
+                                      context: sheetContext,
+                                      initialTime:
+                                          model.startTime ??
+                                          const TimeOfDay(hour: 17, minute: 0),
+                                    );
+                                    if (t != null) {
+                                      setModalState(() {
+                                        model.startTime = t;
+                                        model.startDisplay.text =
+                                            _formatTimeOfDay(t);
+                                      });
+                                    }
+                                  },
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextFormField(
+                            readOnly: true,
+                            style: const TextStyle(color: textMain),
+                            controller: model.endDisplay,
+                            decoration: InputDecoration(
+                              labelText: 'Jam selesai',
+                              labelStyle: const TextStyle(
+                                color: textSecondary,
+                              ),
+                              prefixIcon: const Icon(
+                                Icons.schedule_outlined,
+                                color: iconColor,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: primaryDark,
+                                  width: 2,
+                                ),
+                              ),
+                            ),
+                            onTap: model.submitting
+                                ? null
+                                : () async {
+                                    final t = await showTimePicker(
+                                      context: sheetContext,
+                                      initialTime:
+                                          model.endTime ??
+                                          const TimeOfDay(hour: 20, minute: 0),
+                                    );
+                                    if (t != null) {
+                                      setModalState(() {
+                                        model.endTime = t;
+                                        model.endDisplay.text =
+                                            _formatTimeOfDay(t);
+                                      });
+                                    }
+                                  },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: reasonController,
+                      enabled: !model.submitting,
+                      style: const TextStyle(color: textMain),
+                      maxLines: 3,
+                      decoration: InputDecoration(
+                        labelText: 'Alasan / keterangan kerja',
+                        labelStyle: const TextStyle(color: textSecondary),
+                        alignLabelWithHint: true,
+                        prefixIcon: const Padding(
+                          padding: EdgeInsets.only(bottom: 48.0),
+                          child: Icon(Icons.edit_document, color: iconColor),
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(
+                            color: primaryDark,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    ElevatedButton(
+                      onPressed: model.submitting ? null : submit,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: primaryDark,
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: model.submitting
+                          ? const SizedBox(
+                              height: 22,
+                              width: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Text(
+                              'Kirim permintaan lembur',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                    ),
+                    const SizedBox(height: 32),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    ).whenComplete(() {
+      sheetClosed = true;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final authRole = context.watch<AuthProvider>().role;
@@ -1204,24 +1613,66 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      onPressed: () => _showLeaveRequestForm(context),
-                      icon: const Icon(Icons.event_busy, color: primaryDark),
-                      label: const Text(
-                        'Ajukan Izin/Cuti',
-                        style: TextStyle(
-                          color: primaryDark,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => _showLeaveRequestForm(context),
+                            icon: const Icon(
+                              Icons.event_busy,
+                              color: primaryDark,
+                              size: 18,
+                            ),
+                            label: const Text(
+                              'Izin/Cuti',
+                              style: TextStyle(
+                                color: primaryDark,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              side: const BorderSide(
+                                color: primaryDark,
+                                width: 1.5,
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: primaryDark, width: 1.5),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => _showOvertimeRequestForm(context),
+                            icon: const Icon(
+                              Icons.more_time,
+                              color: primaryDark,
+                              size: 18,
+                            ),
+                            label: const Text(
+                              'Lembur',
+                              style: TextStyle(
+                                color: primaryDark,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              side: const BorderSide(
+                                color: primaryDark,
+                                width: 1.5,
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                     if (_recentLeaves.isNotEmpty) ...[
                       const SizedBox(height: 12),
@@ -1266,6 +1717,53 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                             ),
                             const SizedBox(height: 10),
                             ..._recentLeaves.map(_buildLeaveHistoryTile),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (_recentOvertimes.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: surfaceColor,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: borderColor),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.more_time,
+                                  color: iconColor,
+                                  size: 22,
+                                ),
+                                const SizedBox(width: 8),
+                                const Expanded(
+                                  child: Text(
+                                    'Keputusan lembur (30 hari)',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 16,
+                                      color: primaryDark,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Disetujui tercatat di catatan absensi admin; data di bawah disimpan maks. 30 hari.',
+                              style: TextStyle(
+                                fontSize: 11,
+                                height: 1.3,
+                                color: textSecondary.withValues(alpha: 0.9),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            ..._recentOvertimes.map(_buildOvertimeHistoryTile),
                           ],
                         ),
                       ),
@@ -1406,6 +1904,67 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 const SizedBox(height: 2),
                 Text(
                   '$type · $start s/d $end',
+                  style: const TextStyle(fontSize: 12, color: textMain),
+                ),
+                if (reason.isNotEmpty)
+                  Text(
+                    reason,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: textSecondary.withValues(alpha: 0.95),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOvertimeHistoryTile(Map<String, dynamic> r) {
+    final st = (r['status'] ?? '').toString().toLowerCase();
+    final approved = st == 'approved';
+    final date = r['overtime_date']?.toString() ?? '';
+    final start = r['start_time']?.toString() ?? '';
+    final end = r['end_time']?.toString() ?? '';
+    final hours = r['duration_hours'];
+    final hoursText = hours is num
+        ? hours.toStringAsFixed(hours % 1 == 0 ? 0 : 2)
+        : (hours?.toString() ?? '0');
+    final reason = r['reason']?.toString() ?? '';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            approved ? Icons.check_circle_outline : Icons.cancel_outlined,
+            color: approved
+                ? Colors.green.shade700
+                : Colors.deepOrange.shade800,
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  approved ? 'Disetujui' : 'Ditolak',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: approved
+                        ? Colors.green.shade800
+                        : Colors.deepOrange.shade900,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$date · $start–$end ($hoursText jam)',
                   style: const TextStyle(fontSize: 12, color: textMain),
                 ),
                 if (reason.isNotEmpty)

@@ -396,7 +396,7 @@ const sidebarLogo = sidebarSettings.logo_filename || 'logo.png';
         </div>
         
         <!-- HRD -->
-        <% const karyawanPages = ['employees', 'employee-attendance', 'employee-attendance-settings', 'employee-leave-requests', 'employee-payroll', 'employee-reports', 'area-managers', 'master-executives']; %>
+        <% const karyawanPages = ['employees', 'employee-attendance', 'employee-attendance-settings', 'employee-leave-requests', 'employee-overtime-requests', 'employee-payroll', 'employee-reports', 'area-managers', 'master-executives']; %>
         <% const karyawanExpanded = typeof page !== 'undefined' && karyawanPages.includes(page); %>
         <div class="sb-section">
             <div class="sb-section-title sb-collapsible"
@@ -437,6 +437,10 @@ const sidebarLogo = sidebarSettings.logo_filename || 'logo.png';
                 <a href="/admin/employees/leave-requests" class="sb-item sb-sub <%= typeof page !== 'undefined' && page === 'employee-leave-requests' ? 'active' : '' %>">
                     <i class="bi bi-calendar2-event"></i>
                     <span class="sb-item-text">Permintaan Izin/Cuti</span>
+                </a>
+                <a href="/admin/employees/overtime-requests" class="sb-item sb-sub <%= typeof page !== 'undefined' && page === 'employee-overtime-requests' ? 'active' : '' %>">
+                    <i class="bi bi-clock-history"></i>
+                    <span class="sb-item-text">Permintaan Lembur</span>
                 </a>
                 <a href="/admin/employees/payroll" class="sb-item sb-sub <%= typeof page !== 'undefined' && page === 'employee-payroll' ? 'active' : '' %>">
                     <i class="bi bi-cash-coin"></i>

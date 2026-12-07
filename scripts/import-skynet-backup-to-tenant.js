@@ -91,6 +91,7 @@ const EXTRA_DATA_TABLES = [
     'warehouse_units',
     'employee_attendance',
     'employee_leave_requests',
+    'employee_overtime_requests',
     'employee_payroll',
     'goods_invoices',
     'goods_invoice_items',

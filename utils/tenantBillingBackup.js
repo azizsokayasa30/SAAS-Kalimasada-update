@@ -47,6 +47,7 @@ const TENANT_TABLES = [
     'employee_attendance',
     'employee_payroll',
     'employee_leave_requests',
+    'employee_overtime_requests',
     'warehouse_items',
     'warehouse_inbound_batches',
     'warehouse_units',

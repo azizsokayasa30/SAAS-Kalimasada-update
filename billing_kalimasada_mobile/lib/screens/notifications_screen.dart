@@ -46,6 +46,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         return Icons.build_circle_outlined;
       case 'LEAVE':
         return Icons.event_note_rounded;
+      case 'OVERTIME':
+        return Icons.more_time_rounded;
       default:
         return Icons.notifications_rounded;
     }
@@ -59,6 +61,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         return const Color(0xFFEA580C);
       case 'LEAVE':
         return const Color(0xFF7C3AED);
+      case 'OVERTIME':
+        return const Color(0xFF0F766E);
       default:
         return _primary;
     }
@@ -68,6 +72,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     switch ((kind ?? '').toUpperCase()) {
       case 'LEAVE':
         return 'Izin/cuti · ketuk untuk tandai dibaca';
+      case 'OVERTIME':
+        return 'Lembur · ketuk untuk tandai dibaca';
       case 'TR':
         return 'Tiket gangguan · ketuk untuk detail';
       default:
@@ -78,7 +84,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Future<void> _openTaskFromNotification(Map<String, dynamic> item) async {
     final notif = context.read<NotificationProvider>();
     final kindUpper = (item['kind'] ?? '').toString().toUpperCase();
-    if (kindUpper == 'LEAVE') {
+    if (kindUpper == 'LEAVE' || kindUpper == 'OVERTIME') {
       final idRaw = item['id'];
       final nid = idRaw is int ? idRaw : int.tryParse(idRaw.toString());
       if (nid != null) {
@@ -86,9 +92,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'Riwayat keputusan ada di menu Absensi (maks. 30 hari).',
+            kindUpper == 'OVERTIME'
+                ? 'Riwayat keputusan lembur ada di menu Absensi (maks. 30 hari).'
+                : 'Riwayat keputusan ada di menu Absensi (maks. 30 hari).',
           ),
         ),
       );
