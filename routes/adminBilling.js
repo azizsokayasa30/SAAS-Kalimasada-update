@@ -2806,7 +2806,8 @@ router.get('/customers/list', async (req, res) => {
             package_id: c.package_id || null,
             package_name: c.package_name || '',
             status: c.status || '',
-            email: c.email || ''
+            email: c.email || '',
+            billing_day: c.billing_day != null ? Number(c.billing_day) : null
         }));
         return res.json({ success: true, customers });
     } catch (error) {
@@ -5455,15 +5456,20 @@ router.get('/auto-invoice', getAppSettings, async (req, res) => {
             return invoiceDate >= startOfMonth && invoiceDate <= endOfMonth;
         }).length;
         
-        // Calculate next run date
+        // Calculate next run date + label bulan depan (untuk aksi manual admin kantor)
         const nextRunDate = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1);
+        const currentMonthLabel = currentDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+        const nextMonthLabel = nextRunDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
         
         res.render('admin/billing/auto-invoice', {
             title: 'Auto Invoice Management',
             activeCustomersCount: activeCustomers.length,
             thisMonthInvoicesCount,
             nextRunDate: nextRunDate.toLocaleDateString('id-ID'),
-            appSettings: req.appSettings
+            currentMonthLabel,
+            nextMonthLabel,
+            appSettings: req.appSettings,
+            page: 'auto-invoice'
         });
     } catch (error) {
         logger.error('Error loading auto invoice page:', error);
@@ -5484,7 +5490,16 @@ const {
 
 let invoiceGenRunningByTenant = new Map();
 
+function resolveAutoInvoicePeriod(input) {
+    const raw = String(input || '').toLowerCase().trim();
+    if (raw === 'next' || raw === 'next_month' || raw === 'bulan_depan' || raw === '1') {
+        return 'next';
+    }
+    return 'current';
+}
+
 // Generate invoices manually (background — hanya pelanggan tenant saat ini)
+// Body/query: period=current|next (bulan depan)
 router.post('/auto-invoice/generate', async (req, res) => {
     try {
         const { runWithTenant, hasTenantContext, getTenantId } = require('../config/platform/tenantContext');
@@ -5507,22 +5522,29 @@ router.post('/auto-invoice/generate', async (req, res) => {
             });
         }
 
+        const period = resolveAutoInvoicePeriod(
+            (req.body && (req.body.period || req.body.monthPeriod)) || req.query.period
+        );
+        const invoiceScheduler = require('../config/scheduler');
+        const resolved = invoiceScheduler._resolveBillingMonth({ period });
+
         cleanupOldInvoiceJobs();
         const job = createInvoiceGenerationJob();
         invoiceGenRunningByTenant.set(tenantId, true);
         updateInvoiceGenerationJob(job.id, {
             status: 'running',
-            progress: { phase: 'starting', processed: 0, total: 0 },
-            tenant_id: tenantId
+            progress: { phase: 'starting', processed: 0, total: 0, period, month_label: resolved.monthLabel },
+            tenant_id: tenantId,
+            period,
+            month_label: resolved.monthLabel
         });
-
-        const invoiceScheduler = require('../config/scheduler');
 
         setImmediate(() => {
             const runJob = async () => {
                 try {
                     const result = await invoiceScheduler.triggerMonthlyInvoices({
                         skipNotifications: true,
+                        period,
                         onProgress: (p) => {
                             updateInvoiceGenerationJob(job.id, {
                                 status: 'running',
@@ -5532,7 +5554,9 @@ router.post('/auto-invoice/generate', async (req, res) => {
                                     total: p.total || 0,
                                     created: p.created || 0,
                                     skipped: p.skipped || 0,
-                                    failed: p.failed || 0
+                                    failed: p.failed || 0,
+                                    period: p.period || period,
+                                    month_label: p.month_label || resolved.monthLabel
                                 }
                             });
                         }
@@ -5548,7 +5572,9 @@ router.post('/auto-invoice/generate', async (req, res) => {
                             total,
                             created: stats.created || 0,
                             skipped: stats.skipped || 0,
-                            failed: stats.failed || 0
+                            failed: stats.failed || 0,
+                            period,
+                            month_label: stats.month_label || resolved.monthLabel
                         }
                     });
                 } catch (error) {
@@ -5567,8 +5593,10 @@ router.post('/auto-invoice/generate', async (req, res) => {
 
         res.json({
             success: true,
-            message: 'Generate invoice dimulai di background',
-            job_id: job.id
+            message: `Generate invoice ${resolved.monthLabel} dimulai di background`,
+            job_id: job.id,
+            period,
+            month_label: resolved.monthLabel
         });
     } catch (error) {
         try {
@@ -5596,129 +5624,100 @@ router.get('/auto-invoice/generate/status/:jobId', async (req, res) => {
 });
 
 // Preview invoices that will be generated
+// Query: period=current|next
 router.get('/auto-invoice/preview', async (req, res) => {
     try {
+        const { toLocalDateString } = require('../utils/localDate');
+        const invoiceScheduler = require('../config/scheduler');
+        const period = resolveAutoInvoicePeriod(req.query.period);
+        const { billingDate, monthRange, monthLabel } = invoiceScheduler._resolveBillingMonth({ period });
+
         const customers = await loadVisibleCustomers(req);
-        const activeCustomers = customers.filter(c => c.status === 'active' && c.package_id);
-        
-        // Get active members
+        const activeCustomers = customers.filter((c) => {
+            const st = String(c.status || '').toLowerCase().trim();
+            return (st === 'active' || st === 'aktif') && c.package_id;
+        });
+
         const members = await billingManager.getAllMembers({ status: 'active' });
-        const activeMembers = members.filter(m => m.status === 'active' && m.package_id);
-        
-        const currentDate = new Date();
-        const startOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);
-        const endOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0);
-        
+        const activeMembers = members.filter((m) => m.status === 'active' && m.package_id);
+
         const customersNeedingInvoices = [];
         const membersNeedingInvoices = [];
-        
-        // Process customers
+
         for (const customer of activeCustomers) {
-            // Check if invoice already exists for this month
-            const existingInvoices = await billingManager.getInvoicesByCustomerAndDateRange(
-                customer.username,
-                startOfMonth,
-                endOfMonth
+            const already = await billingManager.customerHasMonthlyInvoiceInMonth(
+                customer.id,
+                monthRange.year,
+                monthRange.month
             );
-            
-            if (existingInvoices.length === 0) {
-                // Get customer's package
-                const package = await billingManager.getPackageById(customer.package_id);
-                if (package) {
-                    // Set due date based on customer's renewal type
-                    let dueDate;
-                    const renewalType = customer.renewal_type || 'renewal';
-                    
-                    if (renewalType === 'fix_date') {
-                        const fixDate = customer.fix_date || customer.billing_day || 15;
-                        const targetDay = Math.min(fixDate, 28);
-                        const lastDayOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0).getDate();
-                        const finalDay = Math.min(targetDay, lastDayOfMonth);
-                        dueDate = new Date(currentDate.getFullYear(), currentDate.getMonth(), finalDay);
-                    } else {
-                        const billingDay = (() => {
-                            const v = parseInt(customer.billing_day, 10);
-                            if (Number.isFinite(v)) return Math.min(Math.max(v, 1), 28);
-                            return 15;
-                        })();
-                        const lastDayOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0).getDate();
-                        const targetDay = Math.min(billingDay, lastDayOfMonth);
-                        dueDate = new Date(currentDate.getFullYear(), currentDate.getMonth(), targetDay);
-                    }
-                    
-                    // Calculate price with PPN
-                    const basePrice = package.price;
-                    const taxRate = (package.tax_rate === 0 || (typeof package.tax_rate === 'number' && package.tax_rate > -1))
-                        ? Number(package.tax_rate)
-                        : 11.00;
-                    const priceWithTax = billingManager.calculatePriceWithTax(basePrice, taxRate);
-                    
-                    customersNeedingInvoices.push({
-                        type: 'customer',
-                        username: customer.username,
-                        name: customer.name,
-                        package_name: package.name,
-                        package_price: basePrice,
-                        tax_rate: taxRate,
-                        price_with_tax: priceWithTax,
-                        due_date: dueDate.toISOString().split('T')[0]
-                    });
-                }
-            }
+            if (already) continue;
+
+            const packageData = await billingManager.getPackageById(customer.package_id);
+            if (!packageData || !billingManager.isBillablePackage(packageData)) continue;
+
+            const dueDate = invoiceScheduler._computeCustomerDueDate(customer, billingDate);
+            const basePrice = packageData.price;
+            const taxRate = billingManager.resolvePackageTaxRate(packageData);
+            const priceWithTax = billingManager.calculatePriceWithTax(basePrice, taxRate);
+
+            customersNeedingInvoices.push({
+                type: 'customer',
+                username: customer.username,
+                name: customer.name,
+                package_name: packageData.name,
+                package_price: basePrice,
+                tax_rate: taxRate,
+                price_with_tax: priceWithTax,
+                due_date: toLocalDateString(dueDate)
+            });
         }
-        
-        // Process members
+
         for (const member of activeMembers) {
             const memberUsername = member.hotspot_username || member.username;
             if (!memberUsername) continue;
-            
-            // Check if invoice already exists for this month
-            const existingInvoices = await billingManager.getInvoicesByMemberAndDateRange(
-                memberUsername,
-                startOfMonth,
-                endOfMonth
+
+            const already = await billingManager.memberHasMonthlyInvoiceInMonth(
+                member.id,
+                monthRange.year,
+                monthRange.month
             );
-            
-            if (existingInvoices.length === 0) {
-                // Get member's package
-                const package = await billingManager.getMemberPackageById(member.package_id);
-                if (package) {
-                    // Set due date based on member's billing_day
-                    const billingDay = (() => {
-                        const v = parseInt(member.billing_day, 10);
-                        if (Number.isFinite(v)) return Math.min(Math.max(v, 1), 28);
-                        return 15;
-                    })();
-                    const lastDayOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0).getDate();
-                    const targetDay = Math.min(billingDay, lastDayOfMonth);
-                    const dueDate = new Date(currentDate.getFullYear(), currentDate.getMonth(), targetDay);
-                    
-                    // Calculate price with PPN
-                    const basePrice = package.price;
-                    const taxRate = (package.tax_rate === 0 || (typeof package.tax_rate === 'number' && package.tax_rate > -1))
-                        ? Number(package.tax_rate)
-                        : 11.00;
-                    const priceWithTax = billingManager.calculatePriceWithTax(basePrice, taxRate);
-                    
-                    membersNeedingInvoices.push({
-                        type: 'member',
-                        username: memberUsername,
-                        name: member.name,
-                        package_name: package.name,
-                        package_price: basePrice,
-                        tax_rate: taxRate,
-                        price_with_tax: priceWithTax,
-                        due_date: dueDate.toISOString().split('T')[0]
-                    });
-                }
-            }
+            if (already) continue;
+
+            const packageData = await billingManager.getMemberPackageById(member.package_id);
+            if (!packageData || !billingManager.isBillablePackage(packageData)) continue;
+
+            const billingDay = (() => {
+                const v = parseInt(member.billing_day, 10);
+                if (Number.isFinite(v)) return Math.min(Math.max(v, 1), 28);
+                return 15;
+            })();
+            const lastDayOfMonth = new Date(billingDate.getFullYear(), billingDate.getMonth() + 1, 0).getDate();
+            const targetDay = Math.min(billingDay, lastDayOfMonth);
+            const dueDate = new Date(billingDate.getFullYear(), billingDate.getMonth(), targetDay);
+
+            const basePrice = packageData.price;
+            const taxRate = billingManager.resolvePackageTaxRate(packageData);
+            const priceWithTax = billingManager.calculatePriceWithTax(basePrice, taxRate);
+
+            membersNeedingInvoices.push({
+                type: 'member',
+                username: memberUsername,
+                name: member.name,
+                package_name: packageData.name,
+                package_price: basePrice,
+                tax_rate: taxRate,
+                price_with_tax: priceWithTax,
+                due_date: toLocalDateString(dueDate)
+            });
         }
-        
-        // Combine customers and members
+
         const allInvoices = [...customersNeedingInvoices, ...membersNeedingInvoices];
-        
+
         res.json({
             success: true,
+            period,
+            month_label: monthLabel,
+            ym: monthRange.ymKey,
             customers: allInvoices,
             customer_count: customersNeedingInvoices.length,
             member_count: membersNeedingInvoices.length,

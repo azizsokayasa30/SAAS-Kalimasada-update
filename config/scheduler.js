@@ -4,7 +4,7 @@ const path = require('path');
 const billingManager = require('./billing');
 const logger = require('./logger');
 const { getServerTimezone } = require('./settingsManager');
-const { toLocalDateString, currentLocalMonthDateRange } = require('../utils/localDate');
+const { toLocalDateString, currentLocalMonthDateRange, localMonthDateRange } = require('../utils/localDate');
 const {
     getDaysUntilDueDate,
     getBillingNotifySchedule,
@@ -749,11 +749,41 @@ class InvoiceScheduler {
     }
 
     /**
-     * Generate invoice bulan ini untuk pelanggan/member aktif tenant saat ini yang belum punya invoice.
+     * Resolve periode tagihan: current (bulan ini) atau next (bulan depan).
+     * @param {object} options
+     * @param {string} [options.period] — 'current' | 'next'
+     * @param {number} [options.monthOffset] — 0 | 1
+     */
+    _resolveBillingMonth(options = {}) {
+        const rawPeriod = String(options.period || options.monthPeriod || '').toLowerCase().trim();
+        let monthOffset = Number.parseInt(options.monthOffset, 10);
+        if (!Number.isFinite(monthOffset)) {
+            monthOffset = (rawPeriod === 'next' || rawPeriod === 'next_month' || rawPeriod === 'bulan_depan')
+                ? 1
+                : 0;
+        }
+        monthOffset = monthOffset >= 1 ? 1 : 0;
+        const now = new Date();
+        const billingDate = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
+        const monthRange = localMonthDateRange(billingDate.getFullYear(), billingDate.getMonth());
+        const monthLabel = billingDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+        return {
+            billingDate,
+            monthRange,
+            monthOffset,
+            period: monthOffset === 1 ? 'next' : 'current',
+            monthLabel
+        };
+    }
+
+    /**
+     * Generate invoice bulan target untuk pelanggan/member aktif tenant saat ini yang belum punya invoice.
      * WAJIB dijalankan di dalam runWithTenant / forEachOperationalTenant.
      * @param {object} options
      * @param {boolean} options.skipNotifications — tidak kirim email per invoice (bulk)
      * @param {function} options.onProgress — ({ processed, total, created, skipped, failed, phase })
+     * @param {string} [options.period] — 'current' | 'next' (bulan depan)
+     * @param {number} [options.monthOffset] — 0 = bulan ini, 1 = bulan depan
      */
     async generateMonthlyInvoices(options = {}) {
         const { hasTenantContext, getTenantId } = require('./platform/tenantContext');
@@ -769,8 +799,13 @@ class InvoiceScheduler {
             );
         }
         const { skipNotifications = false, onProgress } = options;
+        const { billingDate, monthRange, period, monthLabel, monthOffset } = this._resolveBillingMonth(options);
         const stats = {
             tenant_id: tenantId,
+            period,
+            month_offset: monthOffset,
+            month_label: monthLabel,
+            ym: monthRange.ymKey,
             customers_total: 0,
             customers_created: 0,
             customers_skipped: 0,
@@ -787,20 +822,14 @@ class InvoiceScheduler {
             const activeCustomers = await billingManager.getActiveCustomersForInvoiceGeneration();
             stats.customers_total = activeCustomers.length;
             logger.info(
-                `[auto-invoice] tenant #${tenantId}: ${activeCustomers.length} active customers for invoice generation`
+                `[auto-invoice] tenant #${tenantId}: ${activeCustomers.length} active customers for invoice generation (period=${period}, ${monthRange.ymKey})`
             );
-
-            const currentDate = new Date();
-            const monthRange = currentLocalMonthDateRange(currentDate);
-            const startOfMonth = monthRange.startStr;
-            const endOfMonth = monthRange.endStr;
 
             const [packageById, customersWithInvoiceThisMonth] = await Promise.all([
                 billingManager.getAllPackagesByIdMap(),
-                billingManager.getDistinctCustomerIdsWithInvoicesBetween(startOfMonth, endOfMonth)
+                billingManager.getDistinctCustomerIdsWithInvoicesInCalendarMonth(monthRange.year, monthRange.month)
             ]);
 
-            const monthLabel = currentDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
             let processed = 0;
             const report = () => {
                 if (typeof onProgress === 'function') {
@@ -810,7 +839,9 @@ class InvoiceScheduler {
                         total: activeCustomers.length,
                         created: stats.created,
                         skipped: stats.skipped,
-                        failed: stats.failed
+                        failed: stats.failed,
+                        period,
+                        month_label: monthLabel
                     });
                 }
             };
@@ -882,7 +913,7 @@ class InvoiceScheduler {
                         continue;
                     }
 
-                    const dueDate = this._computeCustomerDueDate(customer, currentDate);
+                    const dueDate = this._computeCustomerDueDate(customer, billingDate);
                     const basePrice = packageData.price;
                     const taxRate = billingManager.resolvePackageTaxRate(packageData);
                     const amountWithTax = billingManager.calculatePriceWithTax(basePrice, taxRate);
@@ -919,7 +950,9 @@ class InvoiceScheduler {
             }
 
             const memberStats = await this.generateMonthlyInvoicesForMembers({
-                skipNotifications
+                skipNotifications,
+                period,
+                monthOffset
             });
 
             stats.members_created = memberStats.members_created;
@@ -930,7 +963,7 @@ class InvoiceScheduler {
             stats.failed = stats.customers_failed + stats.members_failed;
 
             logger.info(
-                `[auto-invoice] tenant #${tenantId} done: created=${stats.created}, skipped=${stats.skipped}, failed=${stats.failed}`
+                `[auto-invoice] tenant #${tenantId} done (${period}/${monthRange.ymKey}): created=${stats.created}, skipped=${stats.skipped}, failed=${stats.failed}`
             );
             return stats;
         } catch (error) {
@@ -945,6 +978,7 @@ class InvoiceScheduler {
         const { skipNotifications = false } = options;
         const { hasTenantContext, getTenantId } = require('./platform/tenantContext');
         const tenantId = hasTenantContext() ? getTenantId() : null;
+        const { billingDate, monthRange, period, monthLabel } = this._resolveBillingMonth(options);
         const stats = {
             members_created: 0,
             members_skipped: 0,
@@ -958,18 +992,12 @@ class InvoiceScheduler {
             );
 
             logger.info(
-                `[auto-invoice] tenant #${tenantId}: ${activeMembers.length} active members for invoice generation`
+                `[auto-invoice] tenant #${tenantId}: ${activeMembers.length} active members for invoice generation (period=${period}, ${monthRange.ymKey})`
             );
 
-            const currentDate = new Date();
-            const monthRange = currentLocalMonthDateRange(currentDate);
-            const startOfMonth = monthRange.startStr;
-            const endOfMonth = monthRange.endStr;
-            const monthLabel = currentDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
-
-            const [allMemberPackages, memberKeysWithInvoice] = await Promise.all([
+            const [allMemberPackages, membersWithInvoice] = await Promise.all([
                 billingManager.getAllMemberPackages(false),
-                billingManager.getMemberIdentityKeysWithInvoicesBetween(startOfMonth, endOfMonth)
+                billingManager.getDistinctMemberIdsWithInvoicesInCalendarMonth(monthRange.year, monthRange.month)
             ]);
             const memberPackageById = new Map(allMemberPackages.map((p) => [p.id, p]));
 
@@ -1001,7 +1029,18 @@ class InvoiceScheduler {
                         continue;
                     }
 
-                    if (memberKeysWithInvoice.has(String(memberUsername).trim())) {
+                    if (membersWithInvoice.has(Number(member.id))) {
+                        stats.members_skipped++;
+                        continue;
+                    }
+
+                    const already = await billingManager.memberHasMonthlyInvoiceInMonth(
+                        member.id,
+                        monthRange.year,
+                        monthRange.month
+                    );
+                    if (already) {
+                        membersWithInvoice.add(Number(member.id));
                         stats.members_skipped++;
                         continue;
                     }
@@ -1011,9 +1050,9 @@ class InvoiceScheduler {
                         if (Number.isFinite(v)) return Math.min(Math.max(v, 1), 28);
                         return 15;
                     })();
-                    const lastDayOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0).getDate();
+                    const lastDayOfMonth = new Date(billingDate.getFullYear(), billingDate.getMonth() + 1, 0).getDate();
                     const targetDay = Math.min(billingDay, lastDayOfMonth);
-                    const dueDate = new Date(currentDate.getFullYear(), currentDate.getMonth(), targetDay);
+                    const dueDate = new Date(billingDate.getFullYear(), billingDate.getMonth(), targetDay);
 
                     const basePrice = packageData.price;
                     const taxRate = billingManager.resolvePackageTaxRate(packageData);
@@ -1033,7 +1072,7 @@ class InvoiceScheduler {
                         tenant_id: tenantId
                     });
 
-                    memberKeysWithInvoice.add(String(memberUsername).trim());
+                    membersWithInvoice.add(Number(member.id));
                     stats.members_created++;
                     if (!skipNotifications) {
                         this._enqueueMemberInvoiceNotifications(member.id, newInvoice.id);
@@ -1152,15 +1191,20 @@ class InvoiceScheduler {
     // Manual trigger — satu proses untuk semua pelanggan (tanpa notifikasi email per baris)
     async triggerMonthlyInvoices(options = {}) {
         try {
-            logger.info('Triggering monthly invoice generation manually...');
+            const resolved = this._resolveBillingMonth(options);
+            logger.info(
+                `Triggering monthly invoice generation manually (period=${resolved.period}, ${resolved.monthRange.ymKey})...`
+            );
             const stats = await this.generateMonthlyInvoices({
                 skipNotifications: options.skipNotifications !== false,
-                onProgress: options.onProgress
+                onProgress: options.onProgress,
+                period: resolved.period,
+                monthOffset: resolved.monthOffset
             });
             logger.info('Manual monthly invoice generation completed', stats);
             return {
                 success: true,
-                message: 'Monthly invoices generated successfully',
+                message: `Monthly invoices generated successfully (${resolved.monthLabel})`,
                 stats
             };
         } catch (error) {

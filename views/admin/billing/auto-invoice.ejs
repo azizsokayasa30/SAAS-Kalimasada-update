@@ -94,19 +94,55 @@
                         </h5>
                     </div>
                     <div class="card-body">
-                        <div class="row">
-                            <div class="col-md-6">
-                                <button type="button" class="btn btn-primary btn-lg w-100 mb-3" id="generateInvoicesBtn">
-                                    <i class="bi bi-calendar3-plus"></i> Generate Invoice Bulan Ini
-                                </button>
-                                <p class="text-muted small">Satu klik memproses <strong>semua</strong> pelanggan aktif sekaligus (background). Tidak perlu diklik berulang.</p>
-                                <div id="generateProgress" class="mt-2 small text-primary fw-semibold" style="display:none;"></div>
+                        <div class="alert alert-secondary mb-3" role="alert">
+                            <div class="fw-semibold mb-1"><i class="bi bi-building me-1"></i> Admin kantor</div>
+                            <div class="small mb-0">
+                                Bisa membuat tagihan <strong>bulan ini</strong> atau <strong>bulan depan</strong> secara manual.
+                                Sistem tetap mencegah duplikat jika pelanggan sudah punya tagihan di periode tersebut.
                             </div>
-                            <div class="col-md-6">
-                                <button type="button" class="btn btn-outline-info btn-lg w-100 mb-3" id="previewInvoicesBtn">
-                                    <i class="bi bi-eye-fill"></i> Preview Invoice yang Akan Dibuat
-                                </button>
-                                <p class="text-muted small">Lihat daftar pelanggan yang akan dibuatkan invoice</p>
+                        </div>
+                        <div class="row g-3">
+                            <div class="col-12 col-lg-6">
+                                <div class="border rounded p-3 h-100">
+                                    <div class="fw-semibold mb-2">Bulan Ini — <%= typeof currentMonthLabel !== 'undefined' ? currentMonthLabel : '' %></div>
+                                    <button type="button" class="btn btn-primary w-100 mb-2" id="generateInvoicesBtn" data-period="current">
+                                        <i class="bi bi-calendar3-plus"></i> Generate Bulan Ini
+                                    </button>
+                                    <button type="button" class="btn btn-outline-info w-100" id="previewCurrentBtn" data-period="current">
+                                        <i class="bi bi-eye"></i> Preview Bulan Ini
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="col-12 col-lg-6">
+                                <div class="border rounded p-3 h-100 border-success">
+                                    <div class="fw-semibold mb-2 text-success">Bulan Depan — <%= typeof nextMonthLabel !== 'undefined' ? nextMonthLabel : '' %></div>
+                                    <button type="button" class="btn btn-success w-100 mb-2" id="generateNextMonthBtn" data-period="next">
+                                        <i class="bi bi-calendar-plus"></i> Generate Bulan Depan
+                                    </button>
+                                    <button type="button" class="btn btn-outline-success w-100" id="previewNextBtn" data-period="next">
+                                        <i class="bi bi-eye"></i> Preview Bulan Depan
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="generateProgress" class="mt-3 small text-primary fw-semibold" style="display:none;"></div>
+                    </div>
+                </div>
+
+                <!-- Confirm modal (ganti window.confirm agar lebih jelas) -->
+                <div class="modal fade" id="confirmGenerateModal" tabindex="-1" aria-hidden="true">
+                    <div class="modal-dialog">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <h5 class="modal-title" id="confirmGenerateTitle">Konfirmasi Generate</h5>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                            </div>
+                            <div class="modal-body" id="confirmGenerateBody">
+                                Generate tagihan untuk semua pelanggan aktif?
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
+                                <button type="button" class="btn btn-primary" id="confirmGenerateYes">Ya, Generate</button>
                             </div>
                         </div>
                     </div>
@@ -114,10 +150,11 @@
 
                 <!-- Preview Section -->
                 <div class="card" id="previewSection" style="display: none;">
-                    <div class="card-header">
+                    <div class="card-header d-flex justify-content-between align-items-center">
                         <h5 class="card-title mb-0">
                             <i class="bi bi-list-ul"></i> Preview Invoice yang Akan Dibuat
                         </h5>
+                        <span class="badge bg-primary" id="previewPeriodBadge">-</span>
                     </div>
                     <div class="card-body">
                         <div class="table-responsive">
@@ -129,7 +166,7 @@
                                         <th>Nama</th>
                                         <th>Paket</th>
                                         <th>Harga</th>
-                                        <th>Status</th>
+                                        <th>Jatuh Tempo</th>
                                     </tr>
                                 </thead>
                                 <tbody id="previewTableBody">
@@ -157,8 +194,29 @@
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
     <script>
         let generatePollTimer = null;
+        let previewPeriod = 'current';
+        let pendingGenerate = null;
+        const periodLabels = {
+            current: <%= JSON.stringify(typeof currentMonthLabel !== 'undefined' ? currentMonthLabel : 'Bulan ini') %>,
+            next: <%= JSON.stringify(typeof nextMonthLabel !== 'undefined' ? nextMonthLabel : 'Bulan depan') %>
+        };
+        const confirmModalEl = document.getElementById('confirmGenerateModal');
+        const confirmModal = confirmModalEl ? new bootstrap.Modal(confirmModalEl) : null;
 
-        function pollInvoiceJob(jobId, btn) {
+        function periodButtonLabel(period) {
+            return period === 'next'
+                ? '<i class="bi bi-calendar-plus"></i> Generate Bulan Depan'
+                : '<i class="bi bi-calendar3-plus"></i> Generate Bulan Ini';
+        }
+
+        function setGenerateButtonsDisabled(disabled) {
+            document.getElementById('generateInvoicesBtn').disabled = disabled;
+            document.getElementById('generateNextMonthBtn').disabled = disabled;
+            document.getElementById('previewCurrentBtn').disabled = disabled;
+            document.getElementById('previewNextBtn').disabled = disabled;
+        }
+
+        function pollInvoiceJob(jobId, btn, period) {
             const progressEl = document.getElementById('generateProgress');
             progressEl.style.display = 'block';
 
@@ -171,24 +229,35 @@
                         const p = job.progress || {};
                         const pct = p.total > 0 ? Math.min(100, Math.round((p.processed / p.total) * 100)) : 0;
                         const phaseLabel = p.phase === 'members' ? 'member' : 'pelanggan';
+                        const monthText = p.month_label || periodLabels[period] || period;
                         progressEl.textContent =
-                            `Memproses ${phaseLabel}: ${p.processed || 0}/${p.total || '…'} (${pct}%) · dibuat ${p.created || 0}, dilewati ${p.skipped || 0}, gagal ${p.failed || 0}`;
+                            `[${monthText}] Memproses ${phaseLabel}: ${p.processed || 0}/${p.total || '…'} (${pct}%) · dibuat ${p.created || 0}, dilewati ${p.skipped || 0}, gagal ${p.failed || 0}`;
 
                         if (job.status === 'completed') {
                             clearInterval(generatePollTimer);
                             const s = job.stats || {};
-                            showAlert(
-                                'success',
-                                `Selesai: ${s.created || 0} invoice dibuat, ${s.skipped || 0} sudah ada, ${s.failed || 0} gagal.`
-                            );
-                            btn.disabled = false;
-                            btn.innerHTML = '<i class="bi bi-calendar3-plus"></i> Generate Invoice Bulan Ini';
-                            setTimeout(() => location.reload(), 2500);
+                            const created = Number(s.created || 0);
+                            const skipped = Number(s.skipped || 0);
+                            const failed = Number(s.failed || 0);
+                            const label = s.month_label || monthText;
+                            if (created > 0) {
+                                showAlert('success', `Berhasil: ${created} tagihan ${label} dibuat. Dilewati ${skipped}, gagal ${failed}.`);
+                            } else if (failed > 0) {
+                                showAlert('danger', `Generate ${label} selesai dengan error: ${failed} gagal, ${skipped} dilewati.`);
+                            } else {
+                                showAlert(
+                                    'warning',
+                                    `Tidak ada tagihan baru untuk ${label}. Semua pelanggan aktif sudah punya tagihan periode itu (dilewati ${skipped}).`
+                                );
+                            }
+                            setGenerateButtonsDisabled(false);
+                            btn.innerHTML = periodButtonLabel(period);
+                            setTimeout(() => location.reload(), created > 0 ? 2500 : 4000);
                         } else if (job.status === 'failed') {
                             clearInterval(generatePollTimer);
                             showAlert('danger', job.error || 'Generate gagal');
-                            btn.disabled = false;
-                            btn.innerHTML = '<i class="bi bi-calendar3-plus"></i> Generate Invoice Bulan Ini';
+                            setGenerateButtonsDisabled(false);
+                            btn.innerHTML = periodButtonLabel(period);
                             progressEl.style.display = 'none';
                         }
                     })
@@ -198,105 +267,138 @@
             generatePollTimer = setInterval(tick, 2000);
         }
 
-        // Generate Invoices (background — satu klik untuk semua)
-        document.getElementById('generateInvoicesBtn').addEventListener('click', function() {
-            if (!confirm('Generate invoice untuk SEMUA pelanggan aktif yang belum punya tagihan bulan ini?\n\nProses berjalan di background (bisa beberapa menit).')) {
-                return;
-            }
-            const btn = this;
-            btn.disabled = true;
+        function askGenerate(period, btn) {
+            const label = periodLabels[period] || (period === 'next' ? 'bulan depan' : 'bulan ini');
+            pendingGenerate = { period, btn };
+            document.getElementById('confirmGenerateTitle').textContent =
+                period === 'next' ? 'Generate Tagihan Bulan Depan' : 'Generate Tagihan Bulan Ini';
+            document.getElementById('confirmGenerateBody').innerHTML =
+                `Buat tagihan <strong>${label}</strong> untuk semua pelanggan aktif yang belum punya tagihan di periode itu?<br><br>` +
+                `<span class="text-muted small">Proses berjalan di background. Pelanggan yang sudah punya tagihan periode ini akan dilewati.</span>`;
+            const yesBtn = document.getElementById('confirmGenerateYes');
+            yesBtn.className = period === 'next' ? 'btn btn-success' : 'btn btn-primary';
+            if (confirmModal) confirmModal.show();
+            else runGenerate(period, btn);
+        }
+
+        function runGenerate(period, btn) {
+            const label = periodLabels[period] || (period === 'next' ? 'bulan depan' : 'bulan ini');
+            setGenerateButtonsDisabled(true);
             btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Memulai...';
 
-            fetch('/admin/billing/auto-invoice/generate', { method: 'POST' })
+            fetch('/admin/billing/auto-invoice/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                credentials: 'same-origin',
+                body: JSON.stringify({ period })
+            })
                 .then((response) => response.json())
                 .then((data) => {
                     if (data.success && data.job_id) {
                         btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Generate berjalan...';
-                        showAlert('info', 'Generate dimulai. Mohon tunggu sampai selesai — jangan klik ulang.');
-                        pollInvoiceJob(data.job_id, btn);
+                        showAlert('info', `Generate ${data.month_label || label} dimulai. Mohon tunggu sampai selesai — jangan klik ulang.`);
+                        pollInvoiceJob(data.job_id, btn, period);
                     } else {
                         showAlert('danger', data.message || 'Gagal memulai generate');
-                        btn.disabled = false;
-                        btn.innerHTML = '<i class="bi bi-calendar3-plus"></i> Generate Invoice Bulan Ini';
+                        setGenerateButtonsDisabled(false);
+                        btn.innerHTML = periodButtonLabel(period);
                     }
                 })
                 .catch((error) => {
                     console.error('Error:', error);
                     showAlert('danger', 'Terjadi kesalahan jaringan atau timeout. Cek menu Invoice apakah tagihan sudah terbentuk sebelum mengulang.');
-                    btn.disabled = false;
-                    btn.innerHTML = '<i class="bi bi-calendar3-plus"></i> Generate Invoice Bulan Ini';
+                    setGenerateButtonsDisabled(false);
+                    btn.innerHTML = periodButtonLabel(period);
                 });
+        }
+
+        function startGenerate(period, btn) {
+            askGenerate(period, btn);
+        }
+
+        document.getElementById('confirmGenerateYes').addEventListener('click', function() {
+            if (!pendingGenerate) return;
+            const { period, btn } = pendingGenerate;
+            pendingGenerate = null;
+            if (confirmModal) confirmModal.hide();
+            runGenerate(period, btn);
         });
 
-        // Preview Invoices
-        document.getElementById('previewInvoicesBtn').addEventListener('click', function() {
-            this.disabled = true;
-            this.innerHTML = '<i class="bi bi-circle bx-spin"></i> Loading...';
-            
-            fetch('/admin/billing/auto-invoice/preview')
-            .then(response => response.json())
-            .then(data => {
-                if (data.success) {
-                    displayPreview(data.customers);
-                    document.getElementById('previewSection').style.display = 'block';
-                    
-                    // Show summary if available
-                    if (data.customer_count !== undefined || data.member_count !== undefined) {
-                        const summary = `Total: ${data.total_count || data.customers.length} invoice (Customer: ${data.customer_count || 0}, Member: ${data.member_count || 0})`;
-                        console.log(summary);
+        function loadPreview(period, btn) {
+            previewPeriod = period;
+            const originalHtml = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Loading...';
+
+            fetch('/admin/billing/auto-invoice/preview?period=' + encodeURIComponent(period))
+                .then((response) => response.json())
+                .then((data) => {
+                    if (data.success) {
+                        displayPreview(data.customers || []);
+                        document.getElementById('previewPeriodBadge').textContent =
+                            data.month_label || periodLabels[period] || period;
+                        document.getElementById('previewSection').style.display = 'block';
+                        document.getElementById('previewSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    } else {
+                        showAlert('danger', data.message || 'Gagal memuat preview');
                     }
-                } else {
-                    showAlert('danger', data.message || 'Gagal memuat preview');
-                }
-            })
-            .catch(error => {
-                console.error('Error:', error);
-                showAlert('danger', 'Terjadi kesalahan');
-            })
-            .finally(() => {
-                this.disabled = false;
-                this.innerHTML = '<i class="bi bi-eye-fill"></i> Preview Invoice yang Akan Dibuat';
-            });
-        });
+                })
+                .catch((error) => {
+                    console.error('Error:', error);
+                    showAlert('danger', 'Terjadi kesalahan');
+                })
+                .finally(() => {
+                    btn.disabled = false;
+                    btn.innerHTML = originalHtml;
+                });
+        }
 
-        // Display Preview
         function displayPreview(customers) {
             const tbody = document.getElementById('previewTableBody');
             tbody.innerHTML = '';
-            
-            if (customers.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">Tidak ada pelanggan atau member yang perlu dibuatkan invoice</td></tr>';
+
+            if (!customers.length) {
+                tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">Tidak ada pelanggan atau member yang perlu dibuatkan invoice untuk periode ini</td></tr>';
                 return;
             }
-            
-            customers.forEach(item => {
+
+            customers.forEach((item) => {
                 const row = document.createElement('tr');
-                const typeBadge = item.type === 'member' 
-                    ? '<span class="badge bg-info">Member</span>' 
+                const typeBadge = item.type === 'member'
+                    ? '<span class="badge bg-info">Member</span>'
                     : '<span class="badge bg-primary">Customer</span>';
                 row.innerHTML = `
                     <td>${typeBadge}</td>
-                    <td>${item.username}</td>
-                    <td>${item.name}</td>
+                    <td>${item.username || '-'}</td>
+                    <td>${item.name || '-'}</td>
                     <td>${item.package_name || '-'}</td>
                     <td>Rp ${Math.round(parseFloat(item.price_with_tax || item.package_price || 0)).toLocaleString('id-ID')}</td>
-                    <td><span class="badge bg-success">Aktif</span></td>
+                    <td>${item.due_date || '-'}</td>
                 `;
                 tbody.appendChild(row);
             });
         }
 
-        // Confirm Generate
-        document.getElementById('confirmGenerateBtn').addEventListener('click', function() {
-            document.getElementById('generateInvoicesBtn').click();
+        document.getElementById('generateInvoicesBtn').addEventListener('click', function() {
+            startGenerate('current', this);
         });
-
-        // Cancel Preview
+        document.getElementById('generateNextMonthBtn').addEventListener('click', function() {
+            startGenerate('next', this);
+        });
+        document.getElementById('previewCurrentBtn').addEventListener('click', function() {
+            loadPreview('current', this);
+        });
+        document.getElementById('previewNextBtn').addEventListener('click', function() {
+            loadPreview('next', this);
+        });
+        document.getElementById('confirmGenerateBtn').addEventListener('click', function() {
+            const period = previewPeriod === 'next' ? 'next' : 'current';
+            const btn = document.getElementById(period === 'next' ? 'generateNextMonthBtn' : 'generateInvoicesBtn');
+            startGenerate(period, btn);
+        });
         document.getElementById('cancelPreviewBtn').addEventListener('click', function() {
             document.getElementById('previewSection').style.display = 'none';
         });
-
-        // Settings form removed
 
         function showAlert(type, message) {
             const alertHtml = `

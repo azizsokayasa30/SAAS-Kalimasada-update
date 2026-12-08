@@ -251,12 +251,12 @@ class _TaskListScreenState extends State<TaskListScreen> {
               });
               await _fetchTasksForSelectedPeriod(refresh: true);
             },
-            child: SingleChildScrollView(
+            // Lazy list: jangan bangun semua kartu Selesai sekaligus.
+            child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
@@ -298,11 +298,10 @@ class _TaskListScreenState extends State<TaskListScreen> {
                       ],
                     ),
                   ),
-
-                  const SizedBox(height: 8),
-
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                     child: Row(
                       children: [
                         _buildStatusFilterPill('Aktif', typedActiveCount),
@@ -311,27 +310,29 @@ class _TaskListScreenState extends State<TaskListScreen> {
                       ],
                     ),
                   ),
-
-                  const SizedBox(height: 10),
-
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
                     child: _buildPeriodFilter(
                       provider.loading || provider.historyLoading,
                     ),
                   ),
-
-                  const SizedBox(height: 10),
-
-                  if (provider.error != null && tasks.isEmpty)
-                    Center(
+                ),
+                if (provider.error != null && tasks.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
                       child: Text(
                         provider.error!,
                         style: const TextStyle(color: Colors.red),
                       ),
-                    )
-                  else if (tasks.isEmpty)
-                    const Center(
+                    ),
+                  )
+                else if (tasks.isEmpty)
+                  const SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
                       child: Padding(
                         padding: EdgeInsets.all(20.0),
                         child: Text(
@@ -343,20 +344,47 @@ class _TaskListScreenState extends State<TaskListScreen> {
                           textAlign: TextAlign.center,
                         ),
                       ),
-                    )
-                  else
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Column(
-                        children: tasks
-                            .map((task) => _buildTaskCard(task))
-                            .toList(),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) {
+                          final raw = tasks[index];
+                          if (raw is! Map) {
+                            return const SizedBox.shrink();
+                          }
+                          final task = Map<String, dynamic>.from(raw);
+                          final id = task['id']?.toString() ?? '$index';
+                          return RepaintBoundary(
+                            key: ValueKey('task-$id'),
+                            child: _TaskListCard(
+                              task: task,
+                              isCompleted: _isTaskCompleted(task),
+                              onChanged: () {
+                                if (!mounted) return;
+                                final p = context.read<TaskProvider>();
+                                p.fetchTasks(refresh: true);
+                                if (_selectedStatus == 'Selesai' ||
+                                    _isTaskCompleted(task)) {
+                                  p.fetchTaskHistory(refresh: true);
+                                }
+                              },
+                            ),
+                          );
+                        },
+                        childCount: tasks.length,
+                        addAutomaticKeepAlives: false,
+                        addRepaintBoundaries: false,
                       ),
                     ),
-
-                  SizedBox(height: isTechnician ? 24 : 12),
-                ],
-              ),
+                  ),
+                SliverToBoxAdapter(
+                  child: SizedBox(height: isTechnician ? 24 : 12),
+                ),
+              ],
             ),
           );
         },
@@ -753,52 +781,21 @@ class _TaskListScreenState extends State<TaskListScreen> {
     }
   }
 
-  Widget _buildTechnicianLine(Map<String, dynamic> task, bool isCompleted) {
-    final name = taskTechnicianName(task);
-    final duration = isCompleted ? taskWorkDuration(task) : null;
-    final hasName = name.isNotEmpty;
-    return Row(
-      children: [
-        Icon(
-          Icons.engineering_rounded,
-          size: 15,
-          color: hasName ? const Color(0xFF2563EB) : const Color(0xFF94A3B8),
-        ),
-        const SizedBox(width: 7),
-        Expanded(
-          child: Text(
-            hasName ? name : 'Belum ada teknisi',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: hasName ? FontWeight.w700 : FontWeight.w500,
-              color: hasName
-                  ? const Color(0xFF1E3A8A)
-                  : const Color(0xFF94A3B8),
-              fontStyle: hasName ? FontStyle.normal : FontStyle.italic,
-            ),
-          ),
-        ),
-        if (duration != null) ...[
-          const SizedBox(width: 8),
-          const Icon(Icons.timer_outlined, size: 14, color: Color(0xFF16A34A)),
-          const SizedBox(width: 3),
-          Text(
-            formatWorkDuration(duration),
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF16A34A),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
+}
 
-  Widget _buildTaskCard(Map<String, dynamic> task) {
-    final isCompleted = _isTaskCompleted(task);
+class _TaskListCard extends StatelessWidget {
+  final Map<String, dynamic> task;
+  final bool isCompleted;
+  final VoidCallback onChanged;
+
+  const _TaskListCard({
+    required this.task,
+    required this.isCompleted,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     final rawPriority = task['priority']?.toString().toUpperCase() ?? '';
     final priorityLabel = switch (rawPriority) {
       'HIGH' || 'CRITICAL' => 'URGENT',
@@ -807,455 +804,424 @@ class _TaskListScreenState extends State<TaskListScreen> {
       _ => rawPriority,
     };
 
-    Color priorityColor;
-    Color priorityBgColor;
-    IconData priorityIcon;
-
-    switch (rawPriority) {
-      case 'HIGH':
-      case 'CRITICAL':
-        priorityColor = const Color(0xFF93000A);
-        priorityBgColor = const Color(0xFFFFDAD6);
-        priorityIcon = Icons.error;
-        break;
-      case 'MEDIUM':
-        priorityColor = const Color(0xFF1D4ED8);
-        priorityBgColor = const Color(0xFFDBEAFE);
-        priorityIcon = Icons.info;
-        break;
-      case 'LOW':
-      case 'NORMAL':
-      default:
-        priorityColor = const Color(0xFF475569);
-        priorityBgColor = const Color(0xFFEFF6FF); // surface-variant
-        priorityIcon = Icons.check_circle;
-        break;
-    }
+    final (priorityColor, priorityBgColor, priorityIcon) =
+        switch (rawPriority) {
+          'HIGH' || 'CRITICAL' => (
+            const Color(0xFF93000A),
+            const Color(0xFFFFDAD6),
+            Icons.error,
+          ),
+          'MEDIUM' => (
+            const Color(0xFF1D4ED8),
+            const Color(0xFFDBEAFE),
+            Icons.info,
+          ),
+          _ => (
+            const Color(0xFF475569),
+            const Color(0xFFEFF6FF),
+            Icons.check_circle,
+          ),
+        };
 
     final type = task['type']?.toString().toUpperCase() ?? '';
     final typeLabel = type == 'TR'
         ? 'TIKET GANGGUAN'
         : (task['sector']?.toString() ?? (type == 'INSTALL' ? 'PSB' : 'UMUM'));
-    Color typeColor;
-    Color typeBgColor;
+    final typeColor = type == 'TR'
+        ? const Color(0xFFBA1A1A)
+        : type == 'INSTALL'
+        ? const Color(0xFF146C2E)
+        : const Color(0xFF2563EB);
+    final typeBgColor = type == 'TR'
+        ? const Color(0xFFFFDAD6)
+        : type == 'INSTALL'
+        ? const Color(0xFFC4EECE)
+        : const Color(0xFFEFF6FF);
 
-    if (type == 'TR') {
-      typeColor = const Color(0xFFBA1A1A); // Red
-      typeBgColor = const Color(0xFFFFDAD6);
-    } else if (type == 'INSTALL') {
-      typeColor = const Color(0xFF146C2E); // Green
-      typeBgColor = const Color(0xFFC4EECE);
-    } else {
-      typeColor = const Color(0xFF2563EB);
-      typeBgColor = const Color(0xFFEFF6FF);
-    }
+    final techName = taskTechnicianName(task);
+    final hasTech = techName.isNotEmpty;
+    final duration = isCompleted ? taskWorkDuration(task) : null;
+    final phone = task['phone']?.toString();
+    final title = task['title']?.toString().trim();
+    final customer = task['customer']?.toString().trim();
+    final address = task['address']?.toString().trim();
+    final taskId = task['id']?.toString() ?? '-';
 
+    // Border seragam + strip kiri via Stack (hindari Border tidak seragam + radius
+    // yang di beberapa device membuat isi kartu putih kosong).
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: const Color(0xFFC8C4D3)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 3,
-            offset: const Offset(0, 1),
-          ),
-        ],
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(width: 4, color: typeColor),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            child: ColoredBox(color: typeColor, child: const SizedBox(width: 4)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'PRIORITAS',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF475569),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: priorityBgColor,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Text(
-                                'PRIORITAS',
+                              Icon(priorityIcon, size: 12, color: priorityColor),
+                              const SizedBox(width: 3),
+                              Text(
+                                priorityLabel,
                                 style: TextStyle(
                                   fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF475569),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: priorityBgColor,
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      priorityIcon,
-                                      size: 12,
-                                      color: priorityColor,
-                                    ),
-                                    const SizedBox(width: 3),
-                                    Text(
-                                      priorityLabel,
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        color: priorityColor,
-                                      ),
-                                    ),
-                                  ],
+                                  fontWeight: FontWeight.bold,
+                                  color: priorityColor,
                                 ),
                               ),
                             ],
                           ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
+                        ),
+                      ],
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: typeBgColor,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        typeLabel,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: typeColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  (title == null || title.isEmpty) ? 'Tugas' : title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF0F172A),
+                    height: 1.25,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.apartment,
+                      size: 14,
+                      color: Color(0xFF64748B),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            (customer == null || customer.isEmpty)
+                                ? 'Nama Pelanggan'
+                                : customer,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF0F172A),
                             ),
-                            decoration: BoxDecoration(
-                              color: typeBgColor,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              typeLabel,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: typeColor,
-                              ),
+                          ),
+                          Text(
+                            'ID: $taskId',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF475569),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        task['title']?.toString() ?? 'Tugas',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.location_on,
+                      size: 14,
+                      color: Color(0xFF64748B),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        (address == null || address.isEmpty)
+                            ? 'Alamat tidak tersedia'
+                            : address,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF0F172A),
-                          height: 1.25,
+                          fontSize: 12,
+                          color: Color(0xFF475569),
+                          height: 1.3,
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(
-                            Icons.apartment,
-                            size: 14,
-                            color: Color(0xFF64748B),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  task['customer']?.toString() ??
-                                      'Nama Pelanggan',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(0xFF0F172A),
-                                  ),
-                                ),
-                                Text(
-                                  'ID: ${task['id']?.toString() ?? '-'}',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF475569),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                    ),
+                  ],
+                ),
+                if (phone != null && phone.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.phone,
+                        size: 14,
+                        color: Color(0xFF64748B),
                       ),
-                      const SizedBox(height: 4),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(
-                            Icons.location_on,
-                            size: 14,
-                            color: Color(0xFF64748B),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              task['address']?.toString() ??
-                                  'Alamat tidak tersedia',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFF475569),
-                                height: 1.3,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (task['phone'] != null) ...[
-                        const SizedBox(height: 4),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Icon(
-                              Icons.phone,
-                              size: 14,
-                              color: Color(0xFF64748B),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                task['phone'].toString(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Color(0xFF475569),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                      const SizedBox(height: 6),
-                      _buildTechnicianLine(task, isCompleted),
-                      const SizedBox(height: 8),
-                      const Divider(height: 1, color: Color(0xFFDBEAFE)),
-                      const SizedBox(height: 6),
-
-                      // Action buttons based on priority
-                      if (isCompleted)
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton(
-                            onPressed: () async {
-                              final provider = context.read<TaskProvider>();
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) =>
-                                      TaskDetailScreen(task: task),
-                                ),
-                              );
-                              if (mounted) {
-                                provider.fetchTasks(refresh: true);
-                                provider.fetchTaskHistory(refresh: true);
-                              }
-                            },
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF0F172A),
-                              side: const BorderSide(color: Color(0xFF93C5FD)),
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              minimumSize: const Size(0, 40),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                            ),
-                            child: const Text(
-                              'LIHAT',
-                              style: TextStyle(
-                                color: Color(0xFF0F172A),
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                        )
-                      else if (task['priority'] == 'HIGH')
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton.icon(
-                            onPressed: () async {
-                              final provider = context.read<TaskProvider>();
-                              final id = task['id']?.toString();
-                              final type = task['type']?.toString();
-                              if (id != null && type != null) {
-                                provider.updateTaskStatus(id, type, 'mulai');
-                              }
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) =>
-                                      JobExecutionScreen(task: task),
-                                ),
-                              );
-                              if (mounted) {
-                                provider.fetchTasks(refresh: true);
-                              }
-                            },
-                            icon: const Icon(
-                              Icons.play_arrow,
-                              color: Colors.white,
-                              size: 18,
-                            ),
-                            label: const Text(
-                              'Start Job',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13,
-                              ),
-                            ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF2563EB),
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              minimumSize: const Size(0, 40),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                            ),
-                          ),
-                        )
-                      else if (task['priority'] == 'MEDIUM')
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton(
-                                onPressed: () {},
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: const Color(0xFF0F172A),
-                                  side: const BorderSide(
-                                    color: Color(0xFF93C5FD),
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                  ),
-                                  minimumSize: const Size(0, 40),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                ),
-                                child: const Text(
-                                  'Detail',
-                                  style: TextStyle(
-                                    color: Color(0xFF0F172A),
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: ElevatedButton.icon(
-                                onPressed: () async {
-                                  final provider = context.read<TaskProvider>();
-                                  final id = task['id']?.toString();
-                                  final type = task['type']?.toString();
-                                  if (id != null && type != null) {
-                                    provider.updateTaskStatus(
-                                      id,
-                                      type,
-                                      'mulai',
-                                    );
-                                  }
-                                  await Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (context) =>
-                                          JobExecutionScreen(task: task),
-                                    ),
-                                  );
-                                  if (mounted) {
-                                    provider.fetchTasks(refresh: true);
-                                  }
-                                },
-                                icon: const Icon(
-                                  Icons.play_arrow,
-                                  color: Colors.white,
-                                  size: 18,
-                                ),
-                                label: const Text(
-                                  'Start',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF2563EB),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                  ),
-                                  minimumSize: const Size(0, 40),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        )
-                      else
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton(
-                            onPressed: () async {
-                              final provider = context.read<TaskProvider>();
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) =>
-                                      TaskDetailScreen(task: task),
-                                ),
-                              );
-                              if (mounted) {
-                                provider.fetchTasks(refresh: true);
-                              }
-                            },
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF0F172A),
-                              side: const BorderSide(color: Color(0xFF93C5FD)),
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              minimumSize: const Size(0, 40),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                            ),
-                            child: const Text(
-                              'LIHAT',
-                              style: TextStyle(
-                                color: Color(0xFF0F172A),
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13,
-                              ),
-                            ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          phone,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF475569),
                           ),
                         ),
+                      ),
                     ],
                   ),
+                ],
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.engineering_rounded,
+                      size: 15,
+                      color: hasTech
+                          ? const Color(0xFF2563EB)
+                          : const Color(0xFF94A3B8),
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        hasTech ? techName : 'Belum ada teknisi',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight:
+                              hasTech ? FontWeight.w700 : FontWeight.w500,
+                          color: hasTech
+                              ? const Color(0xFF1E3A8A)
+                              : const Color(0xFF94A3B8),
+                          fontStyle:
+                              hasTech ? FontStyle.normal : FontStyle.italic,
+                        ),
+                      ),
+                    ),
+                    if (duration != null) ...[
+                      const SizedBox(width: 8),
+                      const Icon(
+                        Icons.timer_outlined,
+                        size: 14,
+                        color: Color(0xFF16A34A),
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        formatWorkDuration(duration),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF16A34A),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 8),
+                const Divider(height: 1, color: Color(0xFFDBEAFE)),
+                const SizedBox(height: 6),
+                _buildActions(context, rawPriority),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActions(BuildContext context, String rawPriority) {
+    final lihatButton = SizedBox(
+      width: double.infinity,
+      child: OutlinedButton(
+        onPressed: () async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(builder: (context) => TaskDetailScreen(task: task)),
+          );
+          onChanged();
+        },
+        style: OutlinedButton.styleFrom(
+          foregroundColor: const Color(0xFF0F172A),
+          side: const BorderSide(color: Color(0xFF93C5FD)),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          minimumSize: const Size(0, 40),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+        child: const Text(
+          'LIHAT',
+          style: TextStyle(
+            color: Color(0xFF0F172A),
+            fontWeight: FontWeight.w600,
+            fontSize: 13,
           ),
         ),
       ),
     );
+
+    if (isCompleted) return lihatButton;
+
+    Future<void> startJob() async {
+      final provider = context.read<TaskProvider>();
+      final id = task['id']?.toString();
+      final type = task['type']?.toString();
+      if (id != null && type != null) {
+        provider.updateTaskStatus(id, type, 'mulai');
+      }
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => JobExecutionScreen(task: task)),
+      );
+      onChanged();
+    }
+
+    if (rawPriority == 'HIGH' || rawPriority == 'CRITICAL') {
+      return SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+          onPressed: startJob,
+          icon: const Icon(Icons.play_arrow, color: Colors.white, size: 18),
+          label: const Text(
+            'Start Job',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+            ),
+          ),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF2563EB),
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            minimumSize: const Size(0, 40),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (rawPriority == 'MEDIUM') {
+      return Row(
+        children: [
+          Expanded(
+            child: OutlinedButton(
+              onPressed: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => TaskDetailScreen(task: task),
+                  ),
+                );
+                onChanged();
+              },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF0F172A),
+                side: const BorderSide(color: Color(0xFF93C5FD)),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                minimumSize: const Size(0, 40),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: const Text(
+                'Detail',
+                style: TextStyle(
+                  color: Color(0xFF0F172A),
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: ElevatedButton.icon(
+              onPressed: startJob,
+              icon: const Icon(Icons.play_arrow, color: Colors.white, size: 18),
+              label: const Text(
+                'Start',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF2563EB),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                minimumSize: const Size(0, 40),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return lihatButton;
   }
 }

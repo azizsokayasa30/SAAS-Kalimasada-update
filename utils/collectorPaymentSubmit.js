@@ -113,6 +113,9 @@ function parseInvoiceIds(invoice_ids) {
  * @param {string} [opts.notes]
  * @param {string[]|string|undefined} [opts.invoice_ids]
  * @param {number|string} [opts.discount_amount] total diskon (Rp), 0 jika tidak ada
+ * @param {number|string} [opts.prepaid_months] bayar di muka N bulan dari bulan berjalan (1–12)
+ * @param {number|string} [opts.bill_year] periode bulan (dibuat saat bayar, bukan saat tap)
+ * @param {number|string} [opts.bill_month]
  * @param {string|null} [opts.paymentProofRelativePath] e.g. '/uploads/payments/proof-....jpg'
  * @returns {Promise<{ ok: true, payment_id: number, commission_amount: number } | { ok: false, status: number, message: string }>}
  */
@@ -125,12 +128,18 @@ async function submitCollectorPayment(opts) {
         notes = '',
         invoice_ids: rawInvoiceIds,
         paymentProofRelativePath = null,
-        discount_amount: rawDiscount = 0
+        discount_amount: rawDiscount = 0,
+        prepaid_months: rawPrepaidMonths = 0,
+        bill_year: rawBillYear,
+        bill_month: rawBillMonth
     } = opts;
 
     const paymentAmountNum = Number(payment_amount);
-    const parsedInvoiceIds = parseInvoiceIds(rawInvoiceIds);
+    let parsedInvoiceIds = parseInvoiceIds(rawInvoiceIds);
     const discountTotal = Math.max(0, Math.round(Number(rawDiscount) || 0));
+    const prepaidMonths = Math.min(12, Math.max(0, parseInt(String(rawPrepaidMonths || 0), 10) || 0));
+    const billYear = parseInt(String(rawBillYear || ''), 10);
+    const billMonth = parseInt(String(rawBillMonth || ''), 10);
 
     if (!customer_id || !paymentAmountNum) {
         return { ok: false, status: 400, message: 'Customer ID dan jumlah pembayaran harus diisi' };
@@ -144,8 +153,78 @@ async function submitCollectorPayment(opts) {
     if (discountTotal > 999999999) {
         return { ok: false, status: 400, message: 'Diskon terlalu besar' };
     }
+
+    // Satu bulan dari kalender kolektor: baru buat invoice saat submit bayar.
+    if (
+        prepaidMonths < 1 &&
+        Number.isFinite(billYear) &&
+        Number.isFinite(billMonth) &&
+        billMonth >= 1 &&
+        billMonth <= 12
+    ) {
+        try {
+            const ensured = await billingManager.ensureSingleMonthInvoice(
+                customer_id,
+                billYear,
+                billMonth,
+                { allowNonActive: true }
+            );
+            const invId = ensured && ensured.invoice ? parseInt(ensured.invoice.id, 10) : 0;
+            if (Number.isFinite(invId) && invId > 0) {
+                const merge = new Set(parsedInvoiceIds);
+                merge.add(invId);
+                parsedInvoiceIds = [...merge];
+            }
+        } catch (e) {
+            return {
+                ok: false,
+                status: 400,
+                message: e && e.message ? e.message : 'Gagal menyiapkan tagihan bulan tersebut'
+            };
+        }
+    }
+
+    // Bayar di muka: buat/ambil N invoice mulai bulan dipilih (atau bulan berjalan).
+    if (prepaidMonths >= 1) {
+        try {
+            const prepaidOpts = { allowNonActive: true };
+            if (
+                Number.isFinite(billYear) &&
+                Number.isFinite(billMonth) &&
+                billMonth >= 1 &&
+                billMonth <= 12
+            ) {
+                prepaidOpts.startYear = billYear;
+                prepaidOpts.startMonth = billMonth;
+            }
+            const ensured = await billingManager.ensurePrepaidMonthlyInvoices(
+                customer_id,
+                prepaidMonths,
+                prepaidOpts
+            );
+            const merge = new Set(parsedInvoiceIds);
+            for (const id of ensured.invoiceIds || []) {
+                if (Number.isFinite(id) && id > 0) merge.add(id);
+            }
+            parsedInvoiceIds = [...merge];
+        } catch (e) {
+            return {
+                ok: false,
+                status: 400,
+                message: e && e.message ? e.message : 'Gagal menyiapkan tagihan bayar di muka'
+            };
+        }
+    }
+
     if (parsedInvoiceIds.length === 0) {
-        return { ok: false, status: 400, message: 'Pilih minimal satu tagihan yang akan dibayar.' };
+        return {
+            ok: false,
+            status: 400,
+            message:
+                prepaidMonths >= 1
+                    ? 'Semua bulan yang dipilih sudah lunas. Tidak ada tagihan baru yang perlu dibayar.'
+                    : 'Pilih minimal satu tagihan yang akan dibayar.'
+        };
     }
 
     const collector = await billingManager.getCollectorById(collectorId);

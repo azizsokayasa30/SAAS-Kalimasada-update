@@ -37,16 +37,32 @@ class ApiOriginResolver {
     return host == '10.0.2.2';
   }
 
-  /// `127.0.0.1` di HP fisik = perangkat sendiri, bukan PC billing.
+  /// `127.0.0.1` di HP fisik = perangkat sendiri, kecuali di-set sengaja
+  /// lewat `.env` / override (untuk `adb reverse` debug ke laptop).
   static bool isOriginAllowedOnPlatform(String origin) {
     if (kIsWeb) return true;
     final host = Uri.tryParse(ApiClient.normalizeOrigin(origin))?.host ?? '';
     if (host.isEmpty) return false;
-    if (Platform.isAndroid && _isLocalhost(host)) return false;
+    if (Platform.isAndroid && _isLocalhost(host)) {
+      return _isExplicitLocalhostDebug();
+    }
     if (Platform.isAndroid && _isEmulatorHost(host)) {
       return _shouldTryEmulatorOrigin();
     }
     return true;
+  }
+
+  static bool _isExplicitLocalhostDebug() {
+    final sources = [
+      ServerSettings.override,
+      ApiClient.configuredOrigin,
+    ];
+    for (final raw in sources) {
+      if (raw == null || raw.trim().isEmpty) continue;
+      final h = Uri.tryParse(ApiClient.normalizeOrigin(raw))?.host ?? '';
+      if (_isLocalhost(h)) return true;
+    }
+    return false;
   }
 
   static bool _shouldTryEmulatorOrigin() {

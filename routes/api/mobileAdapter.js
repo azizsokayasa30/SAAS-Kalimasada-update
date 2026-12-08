@@ -7022,7 +7022,8 @@ router.get('/collector/overview', verifyToken, requireCollector, async (req, res
                       billingManager,
                       overviewTenantId,
                       year,
-                      list
+                      list,
+                      month
                   )
                 : new Set(
                       list
@@ -7161,7 +7162,8 @@ router.get('/collector/customers', verifyToken, requireCollector, async (req, re
                       billingManager,
                       customersTenantId,
                       year,
-                      allMappedCustomers || []
+                      allMappedCustomers || [],
+                      month
                   )
                 : null;
         let rows = filterCollectorCustomersForMobile(
@@ -7413,6 +7415,117 @@ async function collectorMappedCustomerIds(collectorId) {
     return new Set((list || []).map((c) => Number(c.id)));
 }
 
+/** Preview bayar di muka N bulan (tanpa membuat invoice). */
+router.get('/collector/customer-prepaid-preview/:customerId', verifyToken, requireCollector, async (req, res) => {
+    const collectorId = parseCollectorId(req);
+    if (!collectorId) {
+        return res.status(400).json({ success: false, message: 'ID kolektor tidak valid' });
+    }
+    const customerId = parseInt(String(req.params.customerId), 10);
+    const months = Math.min(12, Math.max(1, parseInt(String(req.query.months || '1'), 10) || 1));
+    const qStartYear = parseInt(String(req.query.start_year || ''), 10);
+    const qStartMonth = parseInt(String(req.query.start_month || ''), 10);
+    if (!Number.isFinite(customerId) || customerId <= 0) {
+        return res.status(400).json({ success: false, message: 'ID pelanggan tidak valid' });
+    }
+    try {
+        const allowed = await collectorMappedCustomerIds(collectorId);
+        if (!allowed.has(customerId)) {
+            return res.status(403).json({ success: false, message: 'Pelanggan tidak ada di wilayah Anda' });
+        }
+        const customer = await billingManager.getCustomerById(customerId);
+        if (!customer) {
+            return res.status(404).json({ success: false, message: 'Pelanggan tidak ditemukan' });
+        }
+        const st = String(customer.status || '')
+            .toLowerCase()
+            .trim();
+        if (st === 'inactive' || st === 'nonaktif') {
+            return res.status(400).json({
+                success: false,
+                message: 'Pelanggan nonaktif tidak bisa ditagih / bayar di muka'
+            });
+        }
+        const packageData = customer.package_id
+            ? await billingManager.getPackageById(customer.package_id)
+            : null;
+        if (!packageData || !billingManager.isBillablePackage(packageData)) {
+            return res.status(400).json({ success: false, message: 'Paket tidak bisa ditagih' });
+        }
+        const { shiftPeriod } = require('../../config/collectorIsolirLedger');
+        const now = new Date();
+        const baseYear = Number.isFinite(qStartYear) ? qStartYear : now.getFullYear();
+        const baseMonth =
+            Number.isFinite(qStartMonth) && qStartMonth >= 1 && qStartMonth <= 12
+                ? qStartMonth
+                : now.getMonth() + 1;
+        const basePrice = Number(packageData.price) || 0;
+        const taxRate = billingManager.resolvePackageTaxRate(packageData);
+        const amountWithTax = Math.round(billingManager.calculatePriceWithTax(basePrice, taxRate));
+        const monthNames = [
+            'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+            'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+        ];
+        const periods = [];
+        let payableTotal = 0;
+        const payableInvoiceIds = [];
+        for (let i = 0; i < months; i++) {
+            const period = i === 0 ? { year: baseYear, month: baseMonth } : shiftPeriod(baseYear, baseMonth, i);
+            const existing = await billingManager.getMonthlyInvoiceForCustomerMonth(
+                customerId,
+                period.year,
+                period.month
+            );
+            const label = `${monthNames[period.month - 1]} ${period.year}`;
+            if (existing) {
+                const est = String(existing.status || '')
+                    .toLowerCase()
+                    .trim();
+                const amount = Math.round(parseFloat(existing.amount) || amountWithTax);
+                periods.push({
+                    year: period.year,
+                    month: period.month,
+                    label,
+                    status: est,
+                    invoice_id: existing.id,
+                    amount,
+                    will_create: false,
+                    will_charge: est === 'unpaid' || est === 'overdue'
+                });
+                if (est === 'unpaid' || est === 'overdue') {
+                    payableTotal += amount;
+                    payableInvoiceIds.push(existing.id);
+                }
+            } else {
+                periods.push({
+                    year: period.year,
+                    month: period.month,
+                    label,
+                    status: 'new',
+                    invoice_id: null,
+                    amount: amountWithTax,
+                    will_create: true,
+                    will_charge: true
+                });
+                payableTotal += amountWithTax;
+            }
+        }
+        res.json({
+            success: true,
+            data: {
+                months,
+                amount_per_month: amountWithTax,
+                payable_total: payableTotal,
+                payable_invoice_ids: payableInvoiceIds,
+                periods
+            }
+        });
+    } catch (error) {
+        logger.error('[mobile-adapter] collector/customer-prepaid-preview', error);
+        res.status(500).json({ success: false, message: error.message || 'Gagal preview' });
+    }
+});
+
 router.get('/collector/customer-invoices/:customerId', verifyToken, requireCollector, async (req, res) => {
     const collectorId = parseCollectorId(req);
     if (!collectorId) {
@@ -7426,6 +7539,14 @@ router.get('/collector/customer-invoices/:customerId', verifyToken, requireColle
         const allowed = await collectorMappedCustomerIds(collectorId);
         if (!allowed.has(customerId)) {
             return res.status(403).json({ success: false, message: 'Pelanggan tidak ada di wilayah Anda' });
+        }
+        const cust = await billingManager.getCustomerById(customerId);
+        const st = String((cust && cust.status) || '')
+            .toLowerCase()
+            .trim();
+        // Nonaktif: tidak ada tagihan sama sekali di app kolektor.
+        if (st === 'inactive' || st === 'nonaktif') {
+            return res.json({ success: true, data: [] });
         }
         const invoices = await new Promise((resolve, reject) => {
             db.all(
@@ -7445,6 +7566,151 @@ router.get('/collector/customer-invoices/:customerId', verifyToken, requireColle
     }
 });
 
+/** Kalender dari bulan ini s/d akhir 2027: status lunas/belum + detail invoice per bulan. */
+router.get('/collector/customer-billing-calendar/:customerId', verifyToken, requireCollector, async (req, res) => {
+    const collectorId = parseCollectorId(req);
+    if (!collectorId) {
+        return res.status(400).json({ success: false, message: 'ID kolektor tidak valid' });
+    }
+    const customerId = parseInt(String(req.params.customerId), 10);
+    const endYear = parseInt(String(req.query.end_year || 2027), 10) || 2027;
+    if (!Number.isFinite(customerId) || customerId <= 0) {
+        return res.status(400).json({ success: false, message: 'ID pelanggan tidak valid' });
+    }
+    try {
+        const allowed = await collectorMappedCustomerIds(collectorId);
+        if (!allowed.has(customerId)) {
+            return res.status(403).json({ success: false, message: 'Pelanggan tidak ada di wilayah Anda' });
+        }
+        const cust = await billingManager.getCustomerById(customerId);
+        const st = String((cust && cust.status) || '')
+            .toLowerCase()
+            .trim();
+        if (st === 'inactive' || st === 'nonaktif') {
+            const now = new Date();
+            return res.json({
+                success: true,
+                data: {
+                    start_year: now.getFullYear(),
+                    start_month: now.getMonth() + 1,
+                    end_year: endYear,
+                    year: now.getFullYear(),
+                    amount_per_month: 0,
+                    package_name: null,
+                    months: [],
+                    inactive: true
+                }
+            });
+        }
+        const data = await billingManager.getCollectorBillingCalendar(customerId, {
+            endYear
+        });
+        res.json({ success: true, data });
+    } catch (error) {
+        logger.error('[mobile-adapter] collector/customer-billing-calendar', error);
+        res.status(500).json({ success: false, message: error.message || 'Gagal memuat kalender' });
+    }
+});
+
+/** Pastikan invoice bulan tertentu ada, lalu kolektor lanjut ke halaman bayar. */
+router.post('/collector/customer-ensure-month-invoice/:customerId', verifyToken, requireCollector, async (req, res) => {
+    const collectorId = parseCollectorId(req);
+    if (!collectorId) {
+        return res.status(400).json({ success: false, message: 'ID kolektor tidak valid' });
+    }
+    const customerId = parseInt(String(req.params.customerId), 10);
+    const year = parseInt(String((req.body || {}).year || new Date().getFullYear()), 10);
+    const month = parseInt(String((req.body || {}).month || 0), 10);
+    if (!Number.isFinite(customerId) || customerId <= 0) {
+        return res.status(400).json({ success: false, message: 'ID pelanggan tidak valid' });
+    }
+    if (!Number.isFinite(month) || month < 1 || month > 12) {
+        return res.status(400).json({ success: false, message: 'Bulan tidak valid' });
+    }
+    try {
+        const allowed = await collectorMappedCustomerIds(collectorId);
+        if (!allowed.has(customerId)) {
+            return res.status(403).json({ success: false, message: 'Pelanggan tidak ada di wilayah Anda' });
+        }
+        const result = await billingManager.ensureSingleMonthInvoice(customerId, year, month, {
+            allowNonActive: true
+        });
+        const inv = result.invoice || {};
+        res.json({
+            success: true,
+            created: !!result.created,
+            data: {
+                id: inv.id,
+                invoice_number: inv.invoice_number,
+                amount: inv.amount,
+                due_date: inv.due_date,
+                status: inv.status,
+                year,
+                month
+            }
+        });
+    } catch (error) {
+        logger.error('[mobile-adapter] collector/customer-ensure-month-invoice', error);
+        res.status(400).json({ success: false, message: error.message || 'Gagal menyiapkan tagihan' });
+    }
+});
+
+/** Buat/ambil N invoice bulanan (tampilkan kode di layar bayar sebelum submit). */
+router.post('/collector/customer-ensure-prepaid-invoices/:customerId', verifyToken, requireCollector, async (req, res) => {
+    const collectorId = parseCollectorId(req);
+    if (!collectorId) {
+        return res.status(400).json({ success: false, message: 'ID kolektor tidak valid' });
+    }
+    const customerId = parseInt(String(req.params.customerId), 10);
+    const months = Math.min(12, Math.max(1, parseInt(String((req.body || {}).months || 1), 10) || 1));
+    const startYear = parseInt(String((req.body || {}).start_year || ''), 10);
+    const startMonth = parseInt(String((req.body || {}).start_month || ''), 10);
+    if (!Number.isFinite(customerId) || customerId <= 0) {
+        return res.status(400).json({ success: false, message: 'ID pelanggan tidak valid' });
+    }
+    try {
+        const allowed = await collectorMappedCustomerIds(collectorId);
+        if (!allowed.has(customerId)) {
+            return res.status(403).json({ success: false, message: 'Pelanggan tidak ada di wilayah Anda' });
+        }
+        const opts = { allowNonActive: true };
+        if (Number.isFinite(startYear)) opts.startYear = startYear;
+        if (Number.isFinite(startMonth) && startMonth >= 1 && startMonth <= 12) {
+            opts.startMonth = startMonth;
+        }
+        const result = await billingManager.ensurePrepaidMonthlyInvoices(customerId, months, opts);
+        const invoiceIds = (result.invoiceIds || []).filter((id) => Number.isFinite(id) && id > 0);
+        const invoices = [];
+        for (const id of invoiceIds) {
+            const inv = await billingManager.getInvoiceById(id);
+            if (inv) {
+                invoices.push({
+                    id: inv.id,
+                    invoice_number: inv.invoice_number,
+                    amount: inv.amount,
+                    due_date: inv.due_date,
+                    created_at: inv.created_at,
+                    status: inv.status,
+                    package_name: inv.package_name || null
+                });
+            }
+        }
+        res.json({
+            success: true,
+            data: {
+                invoice_ids: invoiceIds,
+                created_ids: result.createdIds || [],
+                periods: result.periods || [],
+                amount_per_month: result.amount_per_month || 0,
+                invoices
+            }
+        });
+    } catch (error) {
+        logger.error('[mobile-adapter] collector/customer-ensure-prepaid-invoices', error);
+        res.status(400).json({ success: false, message: error.message || 'Gagal menyiapkan tagihan' });
+    }
+});
+
 router.get('/collector/customer-invoice-history/:customerId', verifyToken, requireCollector, async (req, res) => {
     const collectorId = parseCollectorId(req);
     if (!collectorId) {
@@ -7459,6 +7725,13 @@ router.get('/collector/customer-invoice-history/:customerId', verifyToken, requi
         if (!allowed.has(customerId)) {
             return res.status(403).json({ success: false, message: 'Pelanggan tidak ada di wilayah Anda' });
         }
+        const cust = await billingManager.getCustomerById(customerId);
+        const st = String((cust && cust.status) || '')
+            .toLowerCase()
+            .trim();
+        if (st === 'inactive' || st === 'nonaktif') {
+            return res.json({ success: true, data: [] });
+        }
         const rows = await new Promise((resolve, reject) => {
             db.all(
                 `SELECT i.*, p.name as package_name
@@ -7466,6 +7739,7 @@ router.get('/collector/customer-invoice-history/:customerId', verifyToken, requi
                  LEFT JOIN packages p ON i.package_id = p.id
                  WHERE i.customer_id = ?
                    AND strftime('%Y', i.created_at) = strftime('%Y', 'now', 'localtime')
+                   AND LOWER(TRIM(COALESCE(i.status, ''))) NOT IN ('cancelled', 'canceled')
                  ORDER BY i.created_at DESC
                  LIMIT 240`,
                 [customerId],
@@ -7724,8 +7998,17 @@ router.post(
         if (!collectorId) {
             return res.status(400).json({ success: false, message: 'ID kolektor tidak valid' });
         }
-        const { customer_id, payment_amount, payment_method, notes, invoice_ids, discount_amount } =
-            req.body || {};
+        const {
+            customer_id,
+            payment_amount,
+            payment_method,
+            notes,
+            invoice_ids,
+            discount_amount,
+            prepaid_months,
+            bill_year,
+            bill_month
+        } = req.body || {};
         const customerIdNum = parseInt(String(customer_id), 10);
         if (!Number.isFinite(customerIdNum) || customerIdNum <= 0) {
             return res.status(400).json({ success: false, message: 'ID pelanggan tidak valid' });
@@ -7753,6 +8036,9 @@ router.post(
                 notes,
                 invoice_ids,
                 discount_amount,
+                prepaid_months,
+                bill_year,
+                bill_month,
                 paymentProofRelativePath: paymentProof
             });
             if (!result.ok) {

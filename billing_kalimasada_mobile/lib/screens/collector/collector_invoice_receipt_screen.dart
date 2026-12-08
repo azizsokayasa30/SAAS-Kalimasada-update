@@ -45,6 +45,14 @@ String _methodLabel(String? m) {
   }
 }
 
+String _invoiceMonthLabel(Map<String, dynamic> inv) {
+  final raw = (inv['created_at'] ?? inv['due_date'])?.toString().trim() ?? '';
+  if (raw.isEmpty) return '';
+  final d = DateTime.tryParse(raw.length >= 10 ? raw.substring(0, 10) : raw);
+  if (d == null) return '';
+  return DateFormat('MMMM yyyy', 'id_ID').format(d);
+}
+
 /// Resi / bukti invoice — isi setara halaman cetak admin, tema Field Collector (teks gelap).
 /// Mendukung satu atau beberapa invoice yang dilunasi dalam sesi yang sama.
 class CollectorInvoiceReceiptScreen extends StatefulWidget {
@@ -621,6 +629,8 @@ class _ReceiptBody extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               if (!isMulti) ...[
+                if (_invoiceMonthLabel(invoice).isNotEmpty)
+                  _kv('Bulan', _invoiceMonthLabel(invoice)),
                 _kv('Tanggal dibuat', _fmtIdDate(invoice['created_at']?.toString())),
                 _kv('Jatuh tempo', _fmtIdDate(invoice['due_date']?.toString())),
               ] else
@@ -685,6 +695,8 @@ class _ReceiptBody extends StatelessWidget {
               const SizedBox(height: 10),
               for (var i = 0; i < invoices.length; i++) ...[
                 if (invoices.length > 1 && i > 0) const Divider(height: 18),
+                if (_invoiceMonthLabel(invoices[i]).isNotEmpty)
+                  _kv('Bulan', _invoiceMonthLabel(invoices[i])),
                 _kv('No. invoice', invoices[i]['invoice_number']?.toString() ?? '—'),
                 _kv('Paket', invoices[i]['package_name']?.toString().trim().isNotEmpty == true
                     ? invoices[i]['package_name'].toString()

@@ -826,6 +826,21 @@ const { deleteCustomerRecord } = require('../utils/customerDelete');
                                 });
                             }
                         }
+                        // Nonaktif: kosongkan tagihan (batalkan unpaid) — tidak ada tagihan sama sekali.
+                        const nowInactive = st === 'inactive' || st === 'nonaktif';
+                        const wasInactive = oldSt === 'inactive' || oldSt === 'nonaktif';
+                        if (nowInactive && !wasInactive && !(options && options.skipClearInvoices)) {
+                            try {
+                                await billingSelf.cancelUnpaidInvoicesForCustomer(
+                                    Number(id),
+                                    'Nonaktif — tagihan dibatalkan otomatis'
+                                );
+                            } catch (invErr) {
+                                logger.warn(
+                                    `[BILLING] clear invoices on inactive #${id}: ${invErr && invErr.message}`
+                                );
+                            }
+                        }
                         resolve({ id, status: nextStatus });
                     });
                 } catch (e) {
@@ -5517,8 +5532,15 @@ ${lifetimePaymentStatusSql}
             const invoice_number = this.generateInvoiceNumber();
             // Pakai waktu kalender app (Asia/Jakarta), bukan CURRENT_TIMESTAMP UTC —
             // agar strftime('%Y-%m', created_at) di Kelola Tenant tidak geser ke bulan lalu.
+            // Bayar di muka boleh override created_at ke periode target.
             const { toLocalDateTimeString } = require('../utils/localDate');
-            const createdAtLocal = toLocalDateTimeString(new Date());
+            let createdAtLocal = toLocalDateTimeString(new Date());
+            if (invoiceData && invoiceData.created_at) {
+                const raw = String(invoiceData.created_at).trim();
+                if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+                    createdAtLocal = raw.length >= 19 ? raw.slice(0, 19) : `${raw.slice(0, 10)} 12:00:00`;
+                }
+            }
             
             // Check if base_amount and tax_rate columns exist
             let sql, params;
@@ -5536,7 +5558,10 @@ ${lifetimePaymentStatusSql}
                 } else {
                     const newId = this.lastID;
                     const cid = customer_id != null ? parseInt(String(customer_id), 10) : null;
-                    if (Number.isFinite(cid) && cid > 0) {
+                    const skipNotify = Boolean(
+                        invoiceData && (invoiceData.__prepaid || invoiceData.skip_new_invoice_notify)
+                    );
+                    if (!skipNotify && Number.isFinite(cid) && cid > 0) {
                         const amtLbl =
                             amount != null
                                 ? `Rp ${Number(amount).toLocaleString('id-ID')}`
@@ -6069,23 +6094,453 @@ ${lifetimePaymentStatusSql}
         return toLocalDateString(date);
     }
 
-    /** Ada invoice non-voucher pelanggan di bulan YYYY-MM (kalender lokal / strftime DB). */
+    /** Ada invoice non-voucher pelanggan di bulan YYYY-MM (created_at ATAU due_date). */
     async customerHasMonthlyInvoiceInMonth(customerId, year, month) {
+        const row = await this.getMonthlyInvoiceForCustomerMonth(customerId, year, month);
+        return Boolean(row);
+    }
+
+    /** Ada invoice non-voucher member di bulan YYYY-MM (created_at ATAU due_date). */
+    async memberHasMonthlyInvoiceInMonth(memberId, year, month) {
+        const row = await this.getMonthlyInvoiceForMemberMonth(memberId, year, month);
+        return Boolean(row);
+    }
+
+    /**
+     * Invoice bulanan member untuk periode YYYY-MM (bukan cancelled/voucher).
+     * Cocokkan via due_date atau created_at agar generate bulan depan tidak dobel.
+     */
+    async getMonthlyInvoiceForMemberMonth(memberId, year, month) {
         const ym = `${Number(year)}-${String(Number(month)).padStart(2, '0')}`;
         const _t = this._tenantWhere('i');
         return new Promise((resolve, reject) => {
             const sql = `
-                SELECT 1 AS ok FROM invoices i
-                WHERE i.customer_id = ?
-                  AND strftime('%Y-%m', i.created_at) = ?
-                  AND (i.invoice_type IS NULL OR i.invoice_type != 'voucher')
+                SELECT i.* FROM invoices i
+                WHERE i.member_id = ?
+                  AND (i.invoice_type IS NULL OR LOWER(TRIM(i.invoice_type)) != 'voucher')
+                  AND LOWER(TRIM(COALESCE(i.status, ''))) NOT IN ('cancelled', 'canceled')
+                  AND (
+                      strftime('%Y-%m', i.due_date) = ?
+                      OR strftime('%Y-%m', i.created_at) = ?
+                  )
                   ${_t.sql}
+                ORDER BY
+                  CASE LOWER(TRIM(COALESCE(i.status, '')))
+                    WHEN 'unpaid' THEN 0
+                    WHEN 'overdue' THEN 0
+                    WHEN 'paid' THEN 1
+                    ELSE 2
+                  END,
+                  i.id DESC
                 LIMIT 1
             `;
-            this.db.get(sql, [customerId, ym, ..._t.params], (err, row) => {
+            this.db.get(sql, [memberId, ym, ym, ..._t.params], (err, row) => {
                 if (err) reject(err);
-                else resolve(Boolean(row));
+                else resolve(row || null);
             });
+        });
+    }
+
+    /** Semua customer_id yang sudah punya invoice bulanan di periode YYYY-MM. */
+    async getDistinctCustomerIdsWithInvoicesInCalendarMonth(year, month) {
+        const ym = `${Number(year)}-${String(Number(month)).padStart(2, '0')}`;
+        const _t = this._tenantWhere('i');
+        return new Promise((resolve, reject) => {
+            const sql = `
+                SELECT DISTINCT i.customer_id AS customer_id
+                FROM invoices i
+                WHERE i.customer_id IS NOT NULL
+                  AND (i.invoice_type IS NULL OR LOWER(TRIM(i.invoice_type)) != 'voucher')
+                  AND LOWER(TRIM(COALESCE(i.status, ''))) NOT IN ('cancelled', 'canceled')
+                  AND (
+                      strftime('%Y-%m', i.due_date) = ?
+                      OR strftime('%Y-%m', i.created_at) = ?
+                  )
+                  ${_t.sql}
+            `;
+            this.db.all(sql, [ym, ym, ..._t.params], (err, rows) => {
+                if (err) reject(err);
+                else {
+                    const ids = new Set();
+                    for (const r of rows || []) {
+                        const id = parseInt(String(r.customer_id), 10);
+                        if (Number.isFinite(id) && id > 0) ids.add(id);
+                    }
+                    resolve(ids);
+                }
+            });
+        });
+    }
+
+    /** Semua member_id yang sudah punya invoice bulanan di periode YYYY-MM. */
+    async getDistinctMemberIdsWithInvoicesInCalendarMonth(year, month) {
+        const ym = `${Number(year)}-${String(Number(month)).padStart(2, '0')}`;
+        const _t = this._tenantWhere('i');
+        return new Promise((resolve, reject) => {
+            const sql = `
+                SELECT DISTINCT i.member_id AS member_id
+                FROM invoices i
+                WHERE i.member_id IS NOT NULL
+                  AND (i.invoice_type IS NULL OR LOWER(TRIM(i.invoice_type)) != 'voucher')
+                  AND LOWER(TRIM(COALESCE(i.status, ''))) NOT IN ('cancelled', 'canceled')
+                  AND (
+                      strftime('%Y-%m', i.due_date) = ?
+                      OR strftime('%Y-%m', i.created_at) = ?
+                  )
+                  ${_t.sql}
+            `;
+            this.db.all(sql, [ym, ym, ..._t.params], (err, rows) => {
+                if (err) reject(err);
+                else {
+                    const ids = new Set();
+                    for (const r of rows || []) {
+                        const id = parseInt(String(r.member_id), 10);
+                        if (Number.isFinite(id) && id > 0) ids.add(id);
+                    }
+                    resolve(ids);
+                }
+            });
+        });
+    }
+
+    /**
+     * Invoice bulanan pelanggan untuk periode YYYY-MM (bukan cancelled/voucher).
+     * Cocokkan via due_date atau created_at agar bayar di muka tetap menutup generator.
+     */
+    async getMonthlyInvoiceForCustomerMonth(customerId, year, month) {
+        const ym = `${Number(year)}-${String(Number(month)).padStart(2, '0')}`;
+        const _t = this._tenantWhere('i');
+        return new Promise((resolve, reject) => {
+            const sql = `
+                SELECT i.* FROM invoices i
+                WHERE i.customer_id = ?
+                  AND (i.invoice_type IS NULL OR LOWER(TRIM(i.invoice_type)) != 'voucher')
+                  AND LOWER(TRIM(COALESCE(i.status, ''))) NOT IN ('cancelled', 'canceled')
+                  AND (
+                      strftime('%Y-%m', i.due_date) = ?
+                      OR strftime('%Y-%m', i.created_at) = ?
+                  )
+                  ${_t.sql}
+                ORDER BY
+                  CASE LOWER(TRIM(COALESCE(i.status, '')))
+                    WHEN 'unpaid' THEN 0
+                    WHEN 'overdue' THEN 0
+                    WHEN 'paid' THEN 1
+                    ELSE 2
+                  END,
+                  i.id DESC
+                LIMIT 1
+            `;
+            this.db.get(sql, [customerId, ym, ym, ..._t.params], (err, row) => {
+                if (err) reject(err);
+                else resolve(row || null);
+            });
+        });
+    }
+
+    /**
+     * Siapkan invoice untuk bayar di muka N bulan dari bulan kalender berjalan.
+     * Bulan yang sudah paid dilewati; unpaid dipakai ulang; yang belum ada dibuat (created_at di periode tsb).
+     * @returns {{ invoiceIds: number[], createdIds: number[], periods: {year,month,invoice_id,status}[] }}
+     */
+    async ensurePrepaidMonthlyInvoices(customerId, monthCount, opts = {}) {
+        const cid = parseInt(customerId, 10);
+        const months = Math.min(12, Math.max(1, parseInt(monthCount, 10) || 1));
+        if (!Number.isFinite(cid) || cid <= 0) {
+            throw new Error('Customer ID tidak valid untuk bayar di muka');
+        }
+        const customer = await this.getCustomerById(cid);
+        if (!customer) throw new Error('Pelanggan tidak ditemukan');
+        const packageData = customer.package_id
+            ? await this.getPackageById(customer.package_id)
+            : null;
+        if (!packageData || !this.isBillablePackage(packageData)) {
+            throw new Error('Paket pelanggan tidak bisa ditagih / gratis');
+        }
+
+        const { shiftPeriod } = require('./collectorIsolirLedger');
+        const now = new Date();
+        const startY = parseInt(opts.startYear, 10);
+        const startM = parseInt(opts.startMonth, 10);
+        let year = Number.isFinite(startY) ? startY : now.getFullYear();
+        let month = Number.isFinite(startM) && startM >= 1 && startM <= 12
+            ? startM
+            : now.getMonth() + 1;
+
+        const basePrice = Number(packageData.price) || 0;
+        const taxRate = this.resolvePackageTaxRate(packageData);
+        const amountWithTax = this.calculatePriceWithTax(basePrice, taxRate);
+        const monthNames = [
+            'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+            'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+        ];
+
+        const invoiceIds = [];
+        const createdIds = [];
+        const periods = [];
+
+        for (let i = 0; i < months; i++) {
+            const period = i === 0 ? { year, month } : shiftPeriod(year, month, i);
+            const existing = await this.getMonthlyInvoiceForCustomerMonth(
+                cid,
+                period.year,
+                period.month
+            );
+            if (existing) {
+                const st = String(existing.status || '').toLowerCase().trim();
+                periods.push({
+                    year: period.year,
+                    month: period.month,
+                    invoice_id: existing.id,
+                    status: st
+                });
+                if (st === 'unpaid' || st === 'overdue') {
+                    invoiceIds.push(Number(existing.id));
+                }
+                continue;
+            }
+
+            const billingDay = (() => {
+                const v = parseInt(customer.billing_day, 10);
+                if (Number.isFinite(v)) return Math.min(Math.max(v, 1), 28);
+                return 15;
+            })();
+            const lastDay = new Date(period.year, period.month, 0).getDate();
+            const day = Math.min(billingDay, lastDay);
+            const dueDate = `${period.year}-${String(period.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+            const createdAt = `${period.year}-${String(period.month).padStart(2, '0')}-01 12:00:00`;
+            const label = `${monthNames[period.month - 1]} ${period.year}`;
+            const inv = await this.createInvoice({
+                customer_id: cid,
+                package_id: customer.package_id,
+                amount: amountWithTax,
+                base_amount: basePrice,
+                tax_rate: taxRate,
+                due_date: dueDate,
+                created_at: createdAt,
+                notes: `Tagihan bulanan ${label} (bayar di muka kolektor)`,
+                invoice_type: 'monthly',
+                package_name: packageData.name,
+                tenant_id: customer.tenant_id,
+                allow_non_active_invoice: Boolean(opts.allowNonActive),
+                __prepaid: true
+            });
+            createdIds.push(Number(inv.id));
+            invoiceIds.push(Number(inv.id));
+            periods.push({
+                year: period.year,
+                month: period.month,
+                invoice_id: inv.id,
+                status: 'unpaid'
+            });
+        }
+
+        return { invoiceIds, createdIds, periods, amount_per_month: Math.round(amountWithTax) };
+    }
+
+    /**
+     * Pastikan ada invoice untuk satu bulan kalender (kolektor tap bulan di riwayat).
+     * Sudah ada → kembalikan; belum → buat unpaid dengan due_date/created_at di periode tsb.
+     */
+    async ensureSingleMonthInvoice(customerId, year, month, opts = {}) {
+        const cid = parseInt(customerId, 10);
+        const y = parseInt(year, 10);
+        const m = parseInt(month, 10);
+        if (!Number.isFinite(cid) || cid <= 0) throw new Error('Customer ID tidak valid');
+        if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) {
+            throw new Error('Periode bulan tidak valid');
+        }
+        const existing = await this.getMonthlyInvoiceForCustomerMonth(cid, y, m);
+        if (existing) {
+            return { invoice: existing, created: false };
+        }
+        const customer = await this.getCustomerById(cid);
+        if (!customer) throw new Error('Pelanggan tidak ditemukan');
+        const st = String(customer.status || '')
+            .toLowerCase()
+            .trim();
+        if (st === 'inactive' || st === 'nonaktif') {
+            throw new Error('Pelanggan nonaktif tidak bisa ditagih');
+        }
+        const packageData = customer.package_id
+            ? await this.getPackageById(customer.package_id)
+            : null;
+        if (!packageData || !this.isBillablePackage(packageData)) {
+            throw new Error('Paket pelanggan tidak bisa ditagih / gratis');
+        }
+        const basePrice = Number(packageData.price) || 0;
+        const taxRate = this.resolvePackageTaxRate(packageData);
+        const amountWithTax = this.calculatePriceWithTax(basePrice, taxRate);
+        const monthNames = [
+            'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+            'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+        ];
+        const billingDay = (() => {
+            const v = parseInt(customer.billing_day, 10);
+            if (Number.isFinite(v)) return Math.min(Math.max(v, 1), 28);
+            return 15;
+        })();
+        const lastDay = new Date(y, m, 0).getDate();
+        const day = Math.min(billingDay, lastDay);
+        const dueDate = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const createdAt = `${y}-${String(m).padStart(2, '0')}-01 12:00:00`;
+        const label = `${monthNames[m - 1]} ${y}`;
+        const inv = await this.createInvoice({
+            customer_id: cid,
+            package_id: customer.package_id,
+            amount: amountWithTax,
+            base_amount: basePrice,
+            tax_rate: taxRate,
+            due_date: dueDate,
+            created_at: createdAt,
+            notes: `Tagihan bulanan ${label} (kolektor)`,
+            invoice_type: 'monthly',
+            package_name: packageData.name,
+            tenant_id: customer.tenant_id,
+            allow_non_active_invoice: Boolean(opts.allowNonActive),
+            __prepaid: true
+        });
+        const full = await this.getInvoiceById(inv.id);
+        return { invoice: full || inv, created: true };
+    }
+
+    /**
+     * Kalender tagihan kolektor: dari bulan berjalan sampai akhir tahun endYear (default 2027).
+     */
+    async getCollectorBillingCalendar(customerId, opts = {}) {
+        const cid = parseInt(customerId, 10);
+        if (!Number.isFinite(cid) || cid <= 0) throw new Error('Customer ID tidak valid');
+        const now = new Date();
+        const startYear = Number.isFinite(parseInt(opts.startYear, 10))
+            ? parseInt(opts.startYear, 10)
+            : now.getFullYear();
+        const startMonth = Number.isFinite(parseInt(opts.startMonth, 10))
+            ? Math.min(Math.max(parseInt(opts.startMonth, 10), 1), 12)
+            : now.getMonth() + 1;
+        const endYear = Number.isFinite(parseInt(opts.endYear, 10))
+            ? parseInt(opts.endYear, 10)
+            : 2027;
+        if (endYear < startYear) {
+            throw new Error('Rentang tahun kalender tidak valid');
+        }
+        const customer = await this.getCustomerById(cid);
+        if (!customer) throw new Error('Pelanggan tidak ditemukan');
+        const packageData = customer.package_id
+            ? await this.getPackageById(customer.package_id)
+            : null;
+        let amountPerMonth = 0;
+        if (packageData && this.isBillablePackage(packageData)) {
+            const basePrice = Number(packageData.price) || 0;
+            const taxRate = this.resolvePackageTaxRate(packageData);
+            amountPerMonth = Math.round(this.calculatePriceWithTax(basePrice, taxRate));
+        }
+        const monthNames = [
+            'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+            'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+        ];
+        const months = [];
+        for (let y = startYear; y <= endYear; y++) {
+            const mFrom = y === startYear ? startMonth : 1;
+            const mTo = y === endYear ? 12 : 12;
+            for (let m = mFrom; m <= mTo; m++) {
+                const inv = await this.getMonthlyInvoiceForCustomerMonth(cid, y, m);
+                const st = inv
+                    ? String(inv.status || '')
+                          .toLowerCase()
+                          .trim()
+                    : 'none';
+                const paid = st === 'paid';
+                months.push({
+                    year: y,
+                    month: m,
+                    label: `${monthNames[m - 1]} ${y}`,
+                    invoice_id: inv ? inv.id : null,
+                    invoice_number: inv ? inv.invoice_number || null : null,
+                    due_date: inv ? inv.due_date || null : null,
+                    amount: inv ? Math.round(parseFloat(inv.amount) || 0) : amountPerMonth,
+                    status: st,
+                    paid,
+                    package_name: inv
+                        ? inv.package_name || (packageData && packageData.name) || null
+                        : (packageData && packageData.name) || null
+                });
+            }
+        }
+        return {
+            start_year: startYear,
+            start_month: startMonth,
+            end_year: endYear,
+            year: startYear,
+            amount_per_month: amountPerMonth,
+            package_name: (packageData && packageData.name) || null,
+            months
+        };
+    }
+
+    /**
+     * Nonaktif = tidak ada tagihan sama sekali (kolektor).
+     * Batalkan semua invoice unpaid pelanggan; histori paid tetap di DB untuk akuntansi.
+     */
+    async cancelUnpaidInvoicesForCustomer(customerId, reason = 'Nonaktif — tagihan dibatalkan') {
+        const cid = parseInt(customerId, 10);
+        if (!Number.isFinite(cid) || cid <= 0) return { cancelled: 0 };
+        const note = String(reason || 'Nonaktif — tagihan dibatalkan').trim().slice(0, 400);
+        return new Promise((resolve, reject) => {
+            this.db.run(
+                `UPDATE invoices
+                 SET status = 'cancelled',
+                     notes = CASE
+                         WHEN notes IS NULL OR TRIM(notes) = '' THEN ?
+                         ELSE notes || ' | ' || ?
+                     END
+                 WHERE customer_id = ?
+                   AND LOWER(TRIM(COALESCE(status, ''))) IN ('unpaid', 'overdue')`,
+                [note, note, cid],
+                function (err) {
+                    if (err) return reject(err);
+                    const n = this.changes || 0;
+                    if (n > 0) {
+                        logger.info(
+                            `[BILLING] cancelUnpaidInvoicesForCustomer #${cid}: cancelled=${n}`
+                        );
+                    }
+                    resolve({ cancelled: n });
+                }
+            );
+        });
+    }
+
+    /** Bersihkan sisa tagihan unpaid untuk semua pelanggan Nonaktif di tenant. */
+    async cancelUnpaidInvoicesForInactiveCustomers(tenantId, reason = 'Nonaktif — tagihan dibatalkan') {
+        const tid = parseInt(tenantId, 10);
+        if (!Number.isFinite(tid) || tid <= 0) return { cancelled: 0 };
+        const note = String(reason || 'Nonaktif — tagihan dibatalkan').trim().slice(0, 400);
+        return new Promise((resolve, reject) => {
+            this.db.run(
+                `UPDATE invoices
+                 SET status = 'cancelled',
+                     notes = CASE
+                         WHEN notes IS NULL OR TRIM(notes) = '' THEN ?
+                         ELSE notes || ' | ' || ?
+                     END
+                 WHERE LOWER(TRIM(COALESCE(status, ''))) IN ('unpaid', 'overdue')
+                   AND customer_id IN (
+                       SELECT id FROM customers
+                       WHERE tenant_id = ?
+                         AND LOWER(TRIM(COALESCE(status, ''))) IN ('inactive', 'nonaktif')
+                   )`,
+                [note, note, tid],
+                function (err) {
+                    if (err) return reject(err);
+                    const n = this.changes || 0;
+                    if (n > 0) {
+                        logger.info(
+                            `[BILLING] cancelUnpaidInvoicesForInactiveCustomers tenant=${tid}: cancelled=${n}`
+                        );
+                    }
+                    resolve({ cancelled: n });
+                }
+            );
         });
     }
 

@@ -487,6 +487,100 @@ class CollectorProvider extends ChangeNotifier {
     return [];
   }
 
+  /// Kalender tagihan dari bulan ini s/d akhir 2027.
+  Future<Map<String, dynamic>?> fetchCustomerBillingCalendar(
+    int customerId, {
+    int endYear = 2027,
+  }) async {
+    try {
+      final r = await ApiClient.get(
+        '/api/mobile-adapter/collector/customer-billing-calendar/$customerId?end_year=$endYear',
+      );
+      final body = ApiClient.decodeJsonObject(
+        r,
+        debugLabel: 'collector/customer-billing-calendar',
+      );
+      if (r.statusCode == 200 &&
+          body['success'] == true &&
+          body['data'] is Map) {
+        return Map<String, dynamic>.from(body['data'] as Map);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Pastikan invoice bulan tertentu ada (buat otomatis bila belum).
+  Future<({Map<String, dynamic>? data, String? error})> ensureMonthInvoice(
+    int customerId, {
+    required int year,
+    required int month,
+  }) async {
+    try {
+      final r = await ApiClient.post(
+        '/api/mobile-adapter/collector/customer-ensure-month-invoice/$customerId',
+        {'year': year, 'month': month},
+      );
+      final body = ApiClient.decodeJsonObject(
+        r,
+        debugLabel: 'collector/customer-ensure-month-invoice',
+      );
+      if (r.statusCode >= 200 &&
+          r.statusCode < 300 &&
+          body['success'] == true &&
+          body['data'] is Map) {
+        return (
+          data: Map<String, dynamic>.from(body['data'] as Map),
+          error: null,
+        );
+      }
+      return (
+        data: null,
+        error: body['message']?.toString() ?? 'Gagal menyiapkan tagihan',
+      );
+    } catch (e) {
+      return (data: null, error: e.toString());
+    }
+  }
+
+  /// Buat/ambil N invoice bulanan agar kode langsung tampil di layar bayar.
+  Future<({Map<String, dynamic>? data, String? error})> ensurePrepaidInvoices(
+    int customerId, {
+    required int months,
+    int? startYear,
+    int? startMonth,
+  }) async {
+    try {
+      final bodyReq = <String, dynamic>{
+        'months': months,
+        if (startYear != null) 'start_year': startYear,
+        if (startMonth != null) 'start_month': startMonth,
+      };
+      final r = await ApiClient.post(
+        '/api/mobile-adapter/collector/customer-ensure-prepaid-invoices/$customerId',
+        bodyReq,
+      );
+      final body = ApiClient.decodeJsonObject(
+        r,
+        debugLabel: 'collector/customer-ensure-prepaid-invoices',
+      );
+      if (r.statusCode >= 200 &&
+          r.statusCode < 300 &&
+          body['success'] == true &&
+          body['data'] is Map) {
+        return (
+          data: Map<String, dynamic>.from(body['data'] as Map),
+          error: null,
+        );
+      }
+      return (
+        data: null,
+        error: body['message']?.toString() ?? 'Gagal menyiapkan tagihan',
+      );
+    } catch (e) {
+      return (data: null, error: e.toString());
+    }
+  }
+
   /// Sesi PPP online/offline — selaras dengan /admin/mikrotik (RADIUS atau Mikrotik).
   Future<Map<String, dynamic>> fetchCustomerPppSession(int customerId) async {
     try {

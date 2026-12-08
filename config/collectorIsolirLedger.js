@@ -266,6 +266,13 @@ async function prepareForCollectorView(billingManager, tenantId, mappedCustomerI
     try {
         await backfillOpenSuspended(billingManager, tid, ids);
         await ensureMonthRollover(billingManager, tid);
+        // Nonaktif: pastikan tidak tersisa tagihan unpaid sama sekali.
+        if (typeof billingManager.cancelUnpaidInvoicesForInactiveCustomers === 'function') {
+            await billingManager.cancelUnpaidInvoicesForInactiveCustomers(
+                tid,
+                'Nonaktif — tagihan dibatalkan otomatis'
+            );
+        }
     } catch (e) {
         logger.warn(`[isolir-ledger] prepareForCollectorView: ${e && e.message}`);
     }
@@ -309,10 +316,15 @@ async function getIsolirCustomerIdSet(billingManager, tenantId, year, month) {
 }
 
 /**
- * Nonaktif tahunan: pelanggan status inactive di pool + yang di-roll ke nonaktif
- * pada tahun tsb dan masih inactive (rekapan tahun, tidak reset tiap bulan).
+ * Nonaktif = akumulasi (tidak reset tiap ganti bulan), tapi mengikuti jarak
+ * Isolir → Nonaktif = ISOLIR_TO_NONAKTIF_MONTHS.
+ *
+ * Contoh jarak 2 bulan: isolir Januari → masuk Nonaktif mulai Maret.
+ * Saat lihat Februari: belum masuk Nonaktif; Maret+ : masuk dan tetap terhitung.
+ *
+ * @param {number|string|null} [month] bulan 1–12, atau null/'all' = sampai akhir tahun
  */
-async function getNonaktifCustomerIdSet(billingManager, tenantId, year, mappedCustomers) {
+async function getNonaktifCustomerIdSet(billingManager, tenantId, year, mappedCustomers, month = null) {
     const tid = parseInt(tenantId, 10);
     const y = parseInt(year, 10);
     const list = mappedCustomers || [];
@@ -328,29 +340,55 @@ async function getNonaktifCustomerIdSet(billingManager, tenantId, year, mappedCu
             .filter((n) => Number.isFinite(n))
     );
 
-    if (!Number.isFinite(tid) || !Number.isFinite(y)) return inactiveNow;
+    if (!Number.isFinite(tid) || !Number.isFinite(y) || inactiveNow.size === 0) {
+        return inactiveNow;
+    }
 
     await ensureTable(billingManager);
     const db = getDb(billingManager);
+
+    const allYear =
+        month == null ||
+        month === '' ||
+        String(month).toLowerCase() === 'all' ||
+        String(month) === '0';
+    const viewMonth = allYear ? 12 : Math.min(12, Math.max(1, parseInt(month, 10) || 12));
+    const viewKey = periodKey(y, viewMonth);
+
+    // Ledger isolir yang sudah di-roll: Nonaktif efektif = bulan isolir + jarak N bulan.
     const rows = await dbAll(
         db,
-        `SELECT DISTINCT customer_id FROM customer_isolir_ledger
+        `SELECT customer_id, year, month
+         FROM customer_isolir_ledger
          WHERE tenant_id = ?
-           AND year = ?
-           AND rolled_to_nonaktif_at IS NOT NULL`,
-        [tid, y]
+           AND rolled_to_nonaktif_at IS NOT NULL
+           AND customer_id IN (${[...inactiveNow].map(() => '?').join(',')})`,
+        [tid, ...inactiveNow]
     );
+
+    /** @type {Map<number, number>} customerId → earliest effective nonaktif periodKey */
+    const effectiveFrom = new Map();
     for (const r of rows) {
         const id = Number(r.customer_id);
-        // Hanya yang masih nonaktif — kalau sudah diaktifkan lagi, keluar dari tab Nonaktif.
-        if (Number.isFinite(id) && inactiveNow.has(id)) {
-            inactiveNow.add(id);
-        }
+        if (!Number.isFinite(id) || !inactiveNow.has(id)) continue;
+        const eff = shiftPeriod(r.year, r.month, ISOLIR_TO_NONAKTIF_MONTHS);
+        const key = periodKey(eff.year, eff.month);
+        const prev = effectiveFrom.get(id);
+        if (prev == null || key < prev) effectiveFrom.set(id, key);
     }
-    // inactiveNow sudah berisi semua status inactive; ledger rolled tahun ini
-    // hanya untuk memastikan histori tahun ikut (subset). Hasil = semua inactive di pool
-    // pada tahun berjalan (akumulasi, tidak di-reset bulanan).
-    return inactiveNow;
+
+    const result = new Set();
+    for (const id of inactiveNow) {
+        const effKey = effectiveFrom.get(id);
+        if (effKey != null) {
+            // Sudah waktunya Nonaktif pada/ sebelum periode yang dilihat → akumulasi.
+            if (effKey <= viewKey) result.add(id);
+            continue;
+        }
+        // Inactive manual (tanpa ledger roll): tetap tampil (tidak bisa dihitung mundur dari jarak 2 bulan).
+        result.add(id);
+    }
+    return result;
 }
 
 module.exports = {

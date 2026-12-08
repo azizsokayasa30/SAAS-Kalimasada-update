@@ -170,7 +170,16 @@
                                     <input type="hidden" id="tax_rate_hidden" name="tax_rate">
                                     <div class="mb-3">
                                         <label for="due_date" class="form-label">Jatuh Tempo</label>
+                                        <div class="d-flex flex-wrap gap-2 mb-2">
+                                            <button type="button" class="btn btn-sm btn-outline-primary" id="dueDateThisMonthBtn">
+                                                Bulan Ini
+                                            </button>
+                                            <button type="button" class="btn btn-sm btn-outline-success" id="dueDateNextMonthBtn">
+                                                Bulan Depan
+                                            </button>
+                                        </div>
                                         <input type="date" class="form-control" id="due_date" name="due_date" required>
+                                        <div class="form-text">Pilih <strong>Bulan Depan</strong> untuk membuat tagihan periode berikutnya secara manual.</div>
                                     </div>
                                     <div class="mb-3">
                                         <label for="notes" class="form-label">Deskripsi</label>
@@ -316,11 +325,13 @@
                     const pkgId = c.package_id != null ? String(c.package_id) : '';
                     const username = escapeInvoiceHtml(c.username || c.pppoe_username || '-');
                     const cid = c.customer_id ? ' | ID ' + escapeInvoiceHtml(c.customer_id) : '';
+                    const billingDay = c.billing_day != null ? String(c.billing_day) : '';
                     return '<button type="button" class="list-group-item list-group-item-action invoice-customer-suggestion"'
                         + ' data-id="' + c.id + '"'
                         + ' data-name="' + labelName + '"'
                         + ' data-phone="' + labelPhone + '"'
-                        + ' data-package-id="' + pkgId + '">'
+                        + ' data-package-id="' + pkgId + '"'
+                        + ' data-billing-day="' + billingDay + '">'
                         + '<strong>' + (labelName || '-') + '</strong><br>'
                         + '<small>' + (labelPhone || '-') + ' | ' + username + cid + '</small>'
                         + '</button>';
@@ -371,8 +382,14 @@
                 const name = $(this).data('name') || '';
                 const phone = $(this).data('phone') || '';
                 const packageId = $(this).data('package-id') || '';
+                const billingDay = $(this).data('billing-day');
                 $('#customer_id').val(id);
                 $('#customerSearchInput').val(name + (phone ? ' (' + phone + ')' : ''));
+                if (billingDay != null && billingDay !== '') {
+                    $('#customerSearchInput').data('billing-day', billingDay);
+                } else {
+                    $('#customerSearchInput').removeData('billing-day');
+                }
                 $('#customerSuggestions').hide().empty();
                 applyCustomerPackage(packageId);
                 updateInvoicePreview();
@@ -466,17 +483,52 @@
 
             $('#amount, #due_date, #notes').on('input change', updateInvoicePreview);
 
-            const today = new Date();
-            const dueDate = new Date(today.getTime() + (30 * 24 * 60 * 60 * 1000));
-            $('#due_date').val(dueDate.toISOString().split('T')[0]);
-            updateInvoicePreview();
+            function toLocalYmd(date) {
+                const y = date.getFullYear();
+                const m = String(date.getMonth() + 1).padStart(2, '0');
+                const d = String(date.getDate()).padStart(2, '0');
+                return `${y}-${m}-${d}`;
+            }
+
+            function resolveBillingDay() {
+                const fromCustomer = parseInt($('#customerSearchInput').data('billing-day'), 10);
+                if (Number.isFinite(fromCustomer) && fromCustomer >= 1) return Math.min(fromCustomer, 28);
+                return 1;
+            }
+
+            function setDueDateForPeriod(period) {
+                const offset = period === 'next' ? 1 : 0;
+                const now = new Date();
+                const year = now.getFullYear();
+                const month = now.getMonth() + offset;
+                const billingDay = resolveBillingDay();
+                const lastDay = new Date(year, month + 1, 0).getDate();
+                const day = Math.min(billingDay, lastDay);
+                const due = new Date(year, month, day);
+                $('#due_date').val(toLocalYmd(due));
+                const label = due.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+                if (!$('#notes').val().trim()) {
+                    $('#notes').val('Tagihan bulanan ' + label + (period === 'next' ? ' (dibuat manual admin)' : ''));
+                } else if (period === 'next' && !$('#notes').val().includes('bulan')) {
+                    // keep existing notes
+                }
+                updateInvoicePreview();
+            }
+
+            setDueDateForPeriod('current');
+
+            $('#dueDateThisMonthBtn').on('click', function() {
+                setDueDateForPeriod('current');
+            });
+            $('#dueDateNextMonthBtn').on('click', function() {
+                setDueDateForPeriod('next');
+            });
 
             $('#resetInvoiceForm').on('click', function() {
                 document.getElementById('addInvoiceForm').reset();
                 clearInvoiceCustomerSelection();
                 $('#invoice_type_select').val('customer').trigger('change');
-                const nextDue = new Date(Date.now() + (30 * 24 * 60 * 60 * 1000));
-                $('#due_date').val(nextDue.toISOString().split('T')[0]);
+                setDueDateForPeriod('current');
                 updateInvoicePreview();
             });
         });

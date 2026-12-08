@@ -77,10 +77,14 @@ class _CollectorCustomerDetailPanel extends StatefulWidget {
 class _CollectorCustomerDetailPanelState
     extends State<_CollectorCustomerDetailPanel> {
   List<Map<String, dynamic>> _history = [];
+  List<Map<String, dynamic>> _billingMonths = [];
+  int _billingYear = DateTime.now().year;
+  int _billingEndYear = 2027;
   Map<String, dynamic> _pppSession = {};
   bool _loadingDetail = true;
   String? _detailError;
   bool _isolirLoading = false;
+  bool _monthActionLoading = false;
   late String _phoneDisplay;
   bool _phoneSaving = false;
   bool _dueDateSaving = false;
@@ -150,10 +154,24 @@ class _CollectorCustomerDetailPanelState
     });
     try {
       final col = context.read<CollectorProvider>();
+      final cal = await col.fetchCustomerBillingCalendar(id);
       final hist = await col.fetchCustomerInvoiceHistory(id);
       final ppp = await col.fetchCustomerPppSession(id);
       if (!mounted) return;
+      final monthsRaw = cal?['months'];
+      final months = <Map<String, dynamic>>[];
+      if (monthsRaw is List) {
+        for (final e in monthsRaw) {
+          if (e is Map) months.add(Map<String, dynamic>.from(e));
+        }
+      }
       setState(() {
+        _billingYear =
+            _coerceNum(cal?['start_year'])?.toInt() ??
+            _coerceNum(cal?['year'])?.toInt() ??
+            DateTime.now().year;
+        _billingEndYear = _coerceNum(cal?['end_year'])?.toInt() ?? 2027;
+        _billingMonths = months;
         _history = hist;
         _pppSession = ppp;
         _loadingDetail = false;
@@ -165,6 +183,78 @@ class _CollectorCustomerDetailPanelState
           _detailError = e.toString();
         });
       }
+    }
+  }
+
+  Future<void> _onBillingMonthTap(Map<String, dynamic> monthRow) async {
+    final cid = _customerId;
+    if (cid == null || _monthActionLoading) return;
+    final paid = monthRow['paid'] == true;
+    final invoiceId = int.tryParse(monthRow['invoice_id']?.toString() ?? '');
+    final year = _coerceNum(monthRow['year'])?.toInt() ?? _billingYear;
+    final month = _coerceNum(monthRow['month'])?.toInt() ?? 0;
+    if (month < 1 || month > 12) return;
+
+    // Sudah lunas → buka resi bila ada invoice.
+    if (paid && invoiceId != null && invoiceId > 0) {
+      final parent = widget.parentContext;
+      Navigator.pop(context);
+      await Future<void>.delayed(Duration.zero);
+      if (!parent.mounted) return;
+      await Navigator.of(parent).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => CollectorInvoiceReceiptScreen(
+            customerId: cid,
+            invoiceIds: [invoiceId],
+          ),
+        ),
+      );
+      return;
+    }
+
+    // Belum lunas → buat invoice bulan itu dulu agar kode tampil di layar bayar.
+    setState(() => _monthActionLoading = true);
+    final ensured = await context.read<CollectorProvider>().ensureMonthInvoice(
+      cid,
+      year: year,
+      month: month,
+    );
+    if (!mounted) return;
+    setState(() => _monthActionLoading = false);
+    if (ensured.error != null || ensured.data == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ensured.error ?? 'Gagal menyiapkan tagihan')),
+      );
+      return;
+    }
+    final readyId = int.tryParse(ensured.data!['id']?.toString() ?? '');
+    final amount = _coerceNum(monthRow['amount'])?.round() ??
+        _coerceNum(ensured.data!['amount'])?.round() ??
+        0;
+    final label = monthRow['label']?.toString() ?? '';
+    final pkg = monthRow['package_name']?.toString();
+    final parent = widget.parentContext;
+    Navigator.pop(context);
+    await Future<void>.delayed(Duration.zero);
+    if (!parent.mounted) return;
+    final result = await Navigator.of(parent).push<Object?>(
+      MaterialPageRoute<Object?>(
+        builder: (_) => CollectorReceivePaymentScreen(
+          customerId: cid,
+          customerSnapshot: Map<String, dynamic>.from(widget.row),
+          billYear: year,
+          billMonth: month,
+          billAmount: amount,
+          billLabel: label,
+          billPackageName: pkg,
+          preselectInvoiceIds:
+              readyId != null && readyId > 0 ? [readyId] : const [],
+        ),
+      ),
+    );
+    if (result is Map &&
+        (result['success'] == true || result['paid_invoice_ids'] != null)) {
+      await widget.onRefreshCustomers?.call();
     }
   }
 
@@ -424,10 +514,11 @@ class _CollectorCustomerDetailPanelState
         !isInactive && !isLifetimeNew && (ps == 'unpaid' || ps == 'overdue');
     final hasUnpaidInvoiceInHistory =
         !_loadingDetail &&
-        _history.any((inv) {
-          final s = (inv['status']?.toString() ?? '').toLowerCase();
-          return s.isNotEmpty && s != 'paid';
-        });
+        (_history.any((inv) {
+              final s = (inv['status']?.toString() ?? '').toLowerCase();
+              return s.isNotEmpty && s != 'paid';
+            }) ||
+            _billingMonths.any((m) => m['paid'] != true));
     // Terisolir tetap bisa ditagih bila ada tunggakan (ringkasan atau riwayat faktur).
     final showTagih =
         cid != null &&
@@ -697,14 +788,23 @@ class _CollectorCustomerDetailPanelState
               ),
               const SizedBox(height: 12),
               Text(
-                'Riwayat tagihan (tahun $tahunBerjalan)',
+                'Riwayat tagihan (bulan ini – $_billingEndYear)',
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w700,
                   color: FieldCollectorColors.onSurface,
                 ),
               ),
+              const SizedBox(height: 4),
+              const Text(
+                'Tap bulan untuk menagih — kode invoice dibuat otomatis. Centang hijau = lunas.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: FieldCollectorColors.onSurfaceVariant,
+                  height: 1.35,
+                ),
+              ),
               const SizedBox(height: 8),
-              if (_loadingDetail)
+              if (_loadingDetail || _monthActionLoading)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 24),
                   child: Center(
@@ -720,16 +820,20 @@ class _CollectorCustomerDetailPanelState
                     color: FieldCollectorColors.onErrorContainer,
                   ),
                 )
-              else if (_history.isEmpty)
+              else if (_billingMonths.isEmpty)
                 Text(
-                  'Belum ada faktur tercatat pada tahun $tahunBerjalan.',
+                  isInactive
+                      ? 'Pelanggan nonaktif — tidak ada tagihan.'
+                      : 'Belum ada data kalender tagihan sampai $_billingEndYear.',
                   style: const TextStyle(
                     color: FieldCollectorColors.onSurfaceVariant,
                     height: 1.35,
                   ),
                 )
               else
-                ..._history.map((inv) => _historyInvoiceTile(context, inv)),
+                ..._billingMonths.map(
+                  (m) => _billingMonthTile(context, m),
+                ),
             ],
           ),
         ),
@@ -1288,119 +1392,101 @@ class _CollectorCustomerDetailPanelState
     );
   }
 
-  Widget _historyInvoiceTile(BuildContext context, Map<String, dynamic> inv) {
-    final numStr = inv['invoice_number']?.toString() ?? '#${inv['id']}';
-    final amt = _coerceNum(inv['amount'])?.round() ?? 0;
-    final due = inv['due_date']?.toString() ?? '';
-    final created = inv['created_at']?.toString() ?? '';
-    final pkgName =
-        inv['package_name']?.toString() ?? inv['description']?.toString() ?? '';
-    final stInv = (inv['status']?.toString() ?? '').toLowerCase();
-    final isPaidInv = stInv == 'paid';
-
-    String dueLabel = due;
+  Widget _billingMonthTile(BuildContext context, Map<String, dynamic> monthRow) {
+    final label = (monthRow['label']?.toString() ?? '').toUpperCase();
+    final paid = monthRow['paid'] == true;
+    final invNo = monthRow['invoice_number']?.toString().trim() ?? '';
+    final due = monthRow['due_date']?.toString() ?? '';
+    final amt = _coerceNum(monthRow['amount'])?.round() ?? 0;
+    String dueLabel = '';
     if (due.isNotEmpty) {
-      try {
-        final d = DateTime.tryParse(due);
-        if (d != null) {
-          dueLabel = DateFormat.yMMMd('id_ID').format(d);
-        }
-      } catch (_) {}
-    }
-    String createdLabel = created;
-    if (created.isNotEmpty) {
-      try {
-        final d = DateTime.tryParse(created);
-        if (d != null) {
-          createdLabel = DateFormat.yMMMd('id_ID').format(d);
-        }
-      } catch (_) {}
+      final d = DateTime.tryParse(due);
+      dueLabel = d != null ? DateFormat('d MMMM yyyy', 'id_ID').format(d) : due;
     }
 
-    final amtColor = isPaidInv
-        ? const Color(0xFF1B5E20)
-        : const Color(0xFFBA1A1A);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: FieldCollectorColors.outlineVariant),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
         color: Colors.white,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  numStr,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 13,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: _monthActionLoading ? null : () => _onBillingMonthTap(monthRow),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: FieldCollectorColors.outlineVariant),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label.isEmpty ? 'BULAN' : label,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                          letterSpacing: 0.2,
+                          height: 1.25,
+                          color: Color(0xFF191C1D),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Kode Invoice: ${invNo.isEmpty ? '—' : invNo}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF43474E),
+                          height: 1.4,
+                        ),
+                      ),
+                      Text(
+                        'Jatuh Tempo: ${dueLabel.isEmpty ? '—' : dueLabel}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF43474E),
+                          height: 1.4,
+                        ),
+                      ),
+                      Text(
+                        'Nominal: ${amt > 0 ? _rupiah(amt) : '—'}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF191C1D),
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: isPaidInv
-                      ? const Color(0xFFD3F5D6)
-                      : const Color(0xFFFFDAD6),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  isPaidInv ? 'Lunas' : 'Belum lunas',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    color: isPaidInv
-                        ? const Color(0xFF0D5A16)
-                        : const Color(0xFF93000A),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 32,
+                  height: 32,
+                  child: Align(
+                    alignment: Alignment.center,
+                    child: paid
+                        ? const Icon(
+                            Icons.check_circle_rounded,
+                            color: Color(0xFF16A34A),
+                            size: 28,
+                          )
+                        : const Icon(
+                            Icons.circle_outlined,
+                            color: Color(0xFF9AA0A6),
+                            size: 26,
+                          ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          if (pkgName.isNotEmpty)
-            Text(
-              pkgName,
-              style: const TextStyle(
-                fontSize: 12,
-                color: FieldCollectorColors.onSurfaceVariant,
-              ),
-            ),
-          const SizedBox(height: 6),
-          Text(
-            'Terbit: $createdLabel',
-            style: const TextStyle(
-              fontSize: 11,
-              color: FieldCollectorColors.onSurfaceVariant,
+              ],
             ),
           ),
-          const SizedBox(height: 4),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Jatuh tempo: $dueLabel',
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: FieldCollectorColors.onSurfaceVariant,
-                ),
-              ),
-              Text(
-                _rupiah(amt),
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
-                  color: amtColor,
-                ),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
