@@ -46,4 +46,6 @@ flutter:
   uses-material-design: true
   assets:
     - .env
+    - .env.local
+    - .env.production
     - assets/images/

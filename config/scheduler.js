@@ -284,6 +284,26 @@ class InvoiceScheduler {
             timezone: getServerTimezone()
         });
 
+        // Isolir → Nonaktif setelah 2 bulan (jalan tiap hari, tidak tergantung buka APK kolektor)
+        cron.schedule('15 10 * * *', async () => {
+            try {
+                const { forEachOperationalTenant } = require('./platform/tenantJobs');
+                const isolirLedger = require('./collectorIsolirLedger');
+                const billingManager = require('./billing');
+                logger.info('Starting Isolir→Nonaktif rollover (2 bulan)...');
+                const results = await forEachOperationalTenant(async (tenant) => {
+                    return isolirLedger.ensureMonthRollover(billingManager, tenant.id);
+                }, { label: 'isolir-to-nonaktif-rollover' });
+                const ok = results.filter((r) => r.success).length;
+                logger.info(`Isolir→Nonaktif rollover completed for ${ok}/${results.length} tenants`);
+            } catch (error) {
+                logger.error('Error in Isolir→Nonaktif rollover:', error);
+            }
+        }, {
+            scheduled: true,
+            timezone: getServerTimezone()
+        });
+
         // Schedule daily service restoration check at 11:00
         cron.schedule('0 11 * * *', async () => {
             try {

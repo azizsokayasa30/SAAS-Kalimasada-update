@@ -795,6 +795,8 @@ const { deleteCustomerRecord } = require('../utils/customerDelete');
                                 try {
                                     const cfn = require('./collectorFieldNotifications');
                                     cfn.notifyCustomerIsolir(Number(id), existing.name || '');
+                                    // Tidak ada notif tagih untuk pelanggan Isolir.
+                                    cfn.clearTagihNotificationsForCustomer(Number(id)).catch(() => {});
                                 } catch (_) {}
                             });
                             if (!(options && options.skipIsolirLedger)) {
@@ -840,6 +842,13 @@ const { deleteCustomerRecord } = require('../utils/customerDelete');
                                     `[BILLING] clear invoices on inactive #${id}: ${invErr && invErr.message}`
                                 );
                             }
+                            setImmediate(() => {
+                                try {
+                                    const cfn = require('./collectorFieldNotifications');
+                                    // Tidak ada notif tagih untuk pelanggan Nonaktif.
+                                    cfn.clearTagihNotificationsForCustomer(Number(id)).catch(() => {});
+                                } catch (_) {}
+                            });
                         }
                         resolve({ id, status: nextStatus });
                     });
@@ -4820,8 +4829,10 @@ ${lifetimePaymentStatusSql}
             const sql = `
                 SELECT c.id, c.customer_id, c.username, c.name, c.phone, c.email, c.address,
                        c.pppoe_username, c.package_id, c.status, c.join_date, c.area, c.area_id,
-                       c.latitude, c.longitude,
-                       p.name AS package_name
+                       c.latitude, c.longitude, c.billing_day,
+                       p.name AS package_name,
+                       p.price AS package_price,
+                       p.tax_rate AS package_tax_rate
                 FROM customers c
                 LEFT JOIN packages p ON c.package_id = p.id AND p.tenant_id = c.tenant_id
                 WHERE ${keyword.sql}${_t.sql}${areaSql}
@@ -6251,6 +6262,13 @@ ${lifetimePaymentStatusSql}
         }
         const customer = await this.getCustomerById(cid);
         if (!customer) throw new Error('Pelanggan tidak ditemukan');
+        // Isolir / nonaktif: tidak boleh dapat tagihan bulanan baru.
+        const { classifyBucket } = require('./customerStatus');
+        const bucket = classifyBucket(customer.status);
+        if (bucket === 'isolir' || bucket === 'inactive') {
+            const label = bucket === 'isolir' ? 'isolir' : 'nonaktif';
+            throw new Error(`Pelanggan ${label} tidak bisa ditagih`);
+        }
         const packageData = customer.package_id
             ? await this.getPackageById(customer.package_id)
             : null;
@@ -6322,7 +6340,7 @@ ${lifetimePaymentStatusSql}
                 invoice_type: 'monthly',
                 package_name: packageData.name,
                 tenant_id: customer.tenant_id,
-                allow_non_active_invoice: Boolean(opts.allowNonActive),
+                allow_non_active_invoice: false,
                 __prepaid: true
             });
             createdIds.push(Number(inv.id));
@@ -6356,11 +6374,12 @@ ${lifetimePaymentStatusSql}
         }
         const customer = await this.getCustomerById(cid);
         if (!customer) throw new Error('Pelanggan tidak ditemukan');
-        const st = String(customer.status || '')
-            .toLowerCase()
-            .trim();
-        if (st === 'inactive' || st === 'nonaktif') {
-            throw new Error('Pelanggan nonaktif tidak bisa ditagih');
+        // Isolir / nonaktif: tidak boleh dapat tagihan bulanan baru.
+        const { classifyBucket } = require('./customerStatus');
+        const bucket = classifyBucket(customer.status);
+        if (bucket === 'isolir' || bucket === 'inactive') {
+            const label = bucket === 'isolir' ? 'isolir' : 'nonaktif';
+            throw new Error(`Pelanggan ${label} tidak bisa ditagih`);
         }
         const packageData = customer.package_id
             ? await this.getPackageById(customer.package_id)
@@ -6397,7 +6416,7 @@ ${lifetimePaymentStatusSql}
             invoice_type: 'monthly',
             package_name: packageData.name,
             tenant_id: customer.tenant_id,
-            allow_non_active_invoice: Boolean(opts.allowNonActive),
+            allow_non_active_invoice: false,
             __prepaid: true
         });
         const full = await this.getInvoiceById(inv.id);

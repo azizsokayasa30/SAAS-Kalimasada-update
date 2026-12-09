@@ -41,7 +41,16 @@ function setExpectedCertSha256(sha256) {
 }
 
 /** APK universal (arm + arm64 + x86_64) — ~70 MB, kompatibel semua perangkat Android. */
-const BUILD_APK_ARGS = ['build', 'apk', '--release', '--no-pub'];
+const BUILD_APK_ARGS = [
+    'build',
+    'apk',
+    '--release',
+    '--flavor',
+    'production',
+    '--dart-define=APP_FLAVOR=production',
+    '--no-pub'
+];
+const BUILT_RELEASE_APK_REL = 'build/app/outputs/flutter-apk/app-production-release.apk';
 const REQUIRED_APK_LIBS = [
     'lib/armeabi-v7a/libapp.so',
     'lib/arm64-v8a/libapp.so',
@@ -366,29 +375,71 @@ function writeEnvApiUrl(apiUrl) {
     if (!fs.existsSync(MOBILE_DIR)) {
         throw new Error('Folder billing_kalimasada_mobile tidak ditemukan');
     }
-    fs.writeFileSync(ENV_PATH, out.join('\n').replace(/\n*$/, '\n'), 'utf8');
+    const body = out.join('\n').replace(/\n*$/, '\n');
+    fs.writeFileSync(ENV_PATH, body, 'utf8');
+    // Flavor production memuat .env.production lebih dulu — jaga sinkron dengan panel.
+    const envProductionPath = path.join(MOBILE_DIR, '.env.production');
+    fs.writeFileSync(
+        envProductionPath,
+        [
+            '# Generated / synced dari panel Mobile App (flavor production)',
+            `# ${new Date().toISOString()}`,
+            '',
+            `API_URL=${url}`,
+            ''
+        ].join('\n'),
+        'utf8'
+    );
     return url;
 }
 
+const STRINGS_XML_PATH = path.join(
+    MOBILE_DIR,
+    'android/app/src/main/res/values/strings.xml'
+);
+
 function readAppName() {
+    if (fs.existsSync(STRINGS_XML_PATH)) {
+        const xml = fs.readFileSync(STRINGS_XML_PATH, 'utf8');
+        const m = xml.match(/<string\s+name="app_name">([^<]*)<\/string>/);
+        if (m) return m[1];
+    }
     if (!fs.existsSync(MANIFEST_XML_PATH)) return 'Kalimasada Mobile';
     const xml = fs.readFileSync(MANIFEST_XML_PATH, 'utf8');
     const m = xml.match(/android:label="([^"]*)"/);
-    return m ? m[1] : 'Kalimasada Mobile';
+    if (m && !m[1].startsWith('@')) return m[1];
+    return 'Kalimasada Mobile';
 }
 
 function writeAppName(name) {
     const label = String(name || '').trim() || 'Kalimasada Mobile';
+    const safe = label.replace(/[<>&"]/g, '');
+    if (fs.existsSync(STRINGS_XML_PATH)) {
+        let xml = fs.readFileSync(STRINGS_XML_PATH, 'utf8');
+        if (/<string\s+name="app_name">/.test(xml)) {
+            xml = xml.replace(
+                /<string\s+name="app_name">[^<]*<\/string>/,
+                `<string name="app_name">${safe}</string>`
+            );
+        } else {
+            xml = xml.replace(
+                /<\/resources>/,
+                `    <string name="app_name">${safe}</string>\n</resources>`
+            );
+        }
+        fs.writeFileSync(STRINGS_XML_PATH, xml, 'utf8');
+        return safe;
+    }
     if (!fs.existsSync(MANIFEST_XML_PATH)) {
-        throw new Error('AndroidManifest.xml tidak ditemukan');
+        throw new Error('AndroidManifest.xml / strings.xml tidak ditemukan');
     }
     let xml = fs.readFileSync(MANIFEST_XML_PATH, 'utf8');
     if (!/android:label="/.test(xml)) {
         throw new Error('android:label tidak ditemukan di AndroidManifest.xml');
     }
-    xml = xml.replace(/android:label="[^"]*"/, `android:label="${label.replace(/"/g, '')}"`);
+    xml = xml.replace(/android:label="[^"]*"/, `android:label="${safe}"`);
     fs.writeFileSync(MANIFEST_XML_PATH, xml, 'utf8');
-    return label;
+    return safe;
 }
 
 function writePubspecVersion(versionName, versionCode) {
@@ -852,10 +903,10 @@ async function startAndroidApkBuild(options = {}) {
         appendBuildLog('flutter pub get …');
         await runCommand(flutterPath, ['pub', 'get'], MOBILE_DIR, appendBuildLog);
 
-        appendBuildLog('flutter build apk --release (universal ~70 MB, semua arsitektur) …');
+        appendBuildLog('flutter build apk --release --flavor production (universal ~70 MB) …');
         await runCommand(flutterPath, BUILD_APK_ARGS, MOBILE_DIR, appendBuildLog);
 
-        const builtApk = path.join(MOBILE_DIR, 'build/app/outputs/flutter-apk/app-release.apk');
+        const builtApk = path.join(MOBILE_DIR, BUILT_RELEASE_APK_REL);
         const apkMeta = validateBuiltApk(builtApk);
 
         if (!fs.existsSync(PUBLIC_APK_DIR)) {

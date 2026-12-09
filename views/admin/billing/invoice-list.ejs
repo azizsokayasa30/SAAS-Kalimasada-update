@@ -136,13 +136,24 @@
         .invoice-list-table-card .table {
             overflow: visible !important;
         }
+        .invoice-list-table-card th.invoice-aksi-col,
+        .invoice-list-table-card td.invoice-aksi-col {
+            width: 13.5rem;
+            min-width: 13.5rem;
+            vertical-align: middle !important;
+        }
         .invoice-list-table-card .admin-action-btns {
             position: relative;
             z-index: 5;
-            flex-wrap: wrap;
-            white-space: nowrap;
+            display: grid !important;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 0.3rem !important;
+            justify-content: stretch !important;
+            align-items: stretch;
+            width: 100%;
+            max-width: 13rem;
+            white-space: normal;
             pointer-events: auto;
-            gap: 0.35rem !important;
         }
         .invoice-list-table-card .admin-action-btns .btn,
         .invoice-list-table-card .admin-action-btns a.btn {
@@ -153,14 +164,17 @@
             display: inline-flex !important;
             align-items: center;
             justify-content: center;
-            font-size: 0.72rem !important;
+            width: 100% !important;
+            margin: 0 !important;
+            font-size: 0.7rem !important;
             font-weight: 600 !important;
-            line-height: 1.25 !important;
-            padding: 0.38rem 0.58rem !important;
-            min-height: 1.85rem !important;
-            min-width: 2.65rem !important;
+            line-height: 1.2 !important;
+            padding: 0.32rem 0.2rem !important;
+            min-height: 1.75rem !important;
+            min-width: 0 !important;
             border-radius: 6px !important;
             box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12) !important;
+            white-space: nowrap;
         }
         .invoice-check-col {
             width: 42px;
@@ -760,7 +774,7 @@
                                             <th>Tipe</th>
                                             <th>Next Due Date</th>
                                             <th>Jatuh Tempo</th>
-                                            <th>Aksi</th>
+                                            <th class="invoice-aksi-col">Aksi</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -840,7 +854,7 @@
                                                 <td>
                                                     <%= new Date(invoice.due_date).toLocaleDateString('id-ID') %>
                                                 </td>
-                                                <td>
+                                                <td class="invoice-aksi-col">
                                                     <div class="admin-action-btns">
                                                         <% if (isUnpaid) { %>
                                                             <a href="/admin/billing/invoices/<%= invoice.id %>/pay?next=<%= invoiceListNextEnc %>"

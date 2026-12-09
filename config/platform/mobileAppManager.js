@@ -179,17 +179,23 @@ MANIFEST_BAK="$WS/AndroidManifest.xml.bak"
 mkdir -p "$WS/output" "$WS/logs" "$MANIFEST_DIR"
 
 cp "$WS/.env" "$MOBILE/.env"
+cp "$WS/.env" "$MOBILE/.env.production"
 cp "$MANIFEST_SRC" "$MANIFEST_BAK"
-sed -i 's/android:label="[^"]*"/android:label="${appLabel}"/' "$MANIFEST_SRC"
+STRINGS_XML="$MOBILE/android/app/src/main/res/values/strings.xml"
+if [ -f "$STRINGS_XML" ]; then
+  sed -i "s/<string name=\\"app_name\\">[^<]*<\\/string>/<string name=\\"app_name\\">${appLabel}<\\/string>/" "$STRINGS_XML"
+else
+  sed -i 's/android:label="[^"]*"/android:label="${appLabel}"/' "$MANIFEST_SRC"
+fi
 
 cd "$MOBILE"
 echo "==> Bersihkan cache Gradle (hindari error createFullJarRelease)..."
 (cd android && ./gradlew clean --no-build-cache) 2>&1 | tee "$WS/logs/last-build.log" || true
 flutter pub get
-flutter build apk --release 2>&1 | tee -a "$WS/logs/last-build.log"
+flutter build apk --release --flavor production --dart-define=APP_FLAVOR=production 2>&1 | tee -a "$WS/logs/last-build.log"
 
 APK_NAME="${cfg.subdomain}-mobile-$(date +%Y%m%d-%H%M).apk"
-cp build/app/outputs/flutter-apk/app-release.apk "$WS/output/$APK_NAME"
+cp build/app/outputs/flutter-apk/app-production-release.apk "$WS/output/$APK_NAME"
 cp "$WS/output/$APK_NAME" "$ROOT/public/mobile-app/${cfg.subdomain}/$APK_NAME"
 
 mv "$MANIFEST_BAK" "$MANIFEST_SRC"

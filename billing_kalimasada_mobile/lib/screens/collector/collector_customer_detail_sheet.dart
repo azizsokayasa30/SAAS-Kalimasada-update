@@ -85,6 +85,7 @@ class _CollectorCustomerDetailPanelState
   String? _detailError;
   bool _isolirLoading = false;
   bool _monthActionLoading = false;
+  bool _billingCalendarFallback = false;
   late String _phoneDisplay;
   bool _phoneSaving = false;
   bool _dueDateSaving = false;
@@ -139,6 +140,48 @@ class _CollectorCustomerDetailPanelState
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadDetail());
   }
 
+  List<Map<String, dynamic>> _synthesizeBillingMonths({
+    required int startYear,
+    required int startMonth,
+    required int endYear,
+    num amount = 0,
+    String? packageName,
+  }) {
+    const names = [
+      'Januari',
+      'Februari',
+      'Maret',
+      'April',
+      'Mei',
+      'Juni',
+      'Juli',
+      'Agustus',
+      'September',
+      'Oktober',
+      'November',
+      'Desember',
+    ];
+    final months = <Map<String, dynamic>>[];
+    for (var y = startYear; y <= endYear; y++) {
+      final mFrom = y == startYear ? startMonth : 1;
+      for (var m = mFrom; m <= 12; m++) {
+        months.add({
+          'year': y,
+          'month': m,
+          'label': '${names[m - 1]} $y',
+          'invoice_id': null,
+          'invoice_number': null,
+          'due_date': null,
+          'amount': amount,
+          'status': 'none',
+          'paid': false,
+          'package_name': packageName,
+        });
+      }
+    }
+    return months;
+  }
+
   Future<void> _loadDetail() async {
     final id = _customerId;
     if (id == null) {
@@ -151,6 +194,7 @@ class _CollectorCustomerDetailPanelState
     setState(() {
       _loadingDetail = true;
       _detailError = null;
+      _billingCalendarFallback = false;
     });
     try {
       final col = context.read<CollectorProvider>();
@@ -165,13 +209,37 @@ class _CollectorCustomerDetailPanelState
           if (e is Map) months.add(Map<String, dynamic>.from(e));
         }
       }
+      final inactive = cal?['inactive'] == true;
+      final now = DateTime.now();
+      final startYear =
+          _coerceNum(cal?['start_year'])?.toInt() ??
+          _coerceNum(cal?['year'])?.toInt() ??
+          now.year;
+      final endYear = _coerceNum(cal?['end_year'])?.toInt() ?? 2027;
+      var usedFallback = false;
+      if (months.isEmpty && !inactive) {
+        final pkg = widget.row['package_name']?.toString();
+        final price =
+            _coerceNum(cal?['amount_per_month']) ??
+            _coerceNum(widget.row['package_price']) ??
+            _coerceNum(widget.row['price']) ??
+            0;
+        months.addAll(
+          _synthesizeBillingMonths(
+            startYear: startYear,
+            startMonth: _coerceNum(cal?['start_month'])?.toInt() ?? now.month,
+            endYear: endYear,
+            amount: price,
+            packageName: pkg,
+          ),
+        );
+        usedFallback = true;
+      }
       setState(() {
-        _billingYear =
-            _coerceNum(cal?['start_year'])?.toInt() ??
-            _coerceNum(cal?['year'])?.toInt() ??
-            DateTime.now().year;
-        _billingEndYear = _coerceNum(cal?['end_year'])?.toInt() ?? 2027;
+        _billingYear = startYear;
+        _billingEndYear = endYear;
         _billingMonths = months;
+        _billingCalendarFallback = usedFallback;
         _history = hist;
         _pppSession = ppp;
         _loadingDetail = false;
@@ -195,6 +263,11 @@ class _CollectorCustomerDetailPanelState
     final month = _coerceNum(monthRow['month'])?.toInt() ?? 0;
     if (month < 1 || month > 12) return;
 
+    final st = (widget.row['status']?.toString() ?? '').toLowerCase().trim();
+    final isIsolir =
+        st == 'suspended' || st == 'suspend' || st == 'isolir' || st == 'isolated';
+    final isInactive = st == 'inactive' || st == 'nonaktif';
+
     // Sudah lunas → buka resi bila ada invoice.
     if (paid && invoiceId != null && invoiceId > 0) {
       final parent = widget.parentContext;
@@ -212,8 +285,56 @@ class _CollectorCustomerDetailPanelState
       return;
     }
 
-    // Belum lunas → buat invoice bulan itu dulu agar kode tampil di layar bayar.
+    // Isolir / nonaktif: tidak buat tagihan baru.
+    if (isInactive) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Pelanggan nonaktif tidak bisa ditagih.')),
+      );
+      return;
+    }
+    if (isIsolir && (invoiceId == null || invoiceId <= 0)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pelanggan isolir tidak dapat tagihan baru.'),
+        ),
+      );
+      return;
+    }
+
+    // Belum lunas → buat invoice bulan itu dulu agar kode tampil di layar bayar
+    // (hanya pelanggan aktif; isolir hanya pakai invoice yang sudah ada).
     setState(() => _monthActionLoading = true);
+    if (isIsolir && invoiceId != null && invoiceId > 0) {
+      if (!mounted) return;
+      setState(() => _monthActionLoading = false);
+      final amount = _coerceNum(monthRow['amount'])?.round() ?? 0;
+      final label = monthRow['label']?.toString() ?? '';
+      final pkg = monthRow['package_name']?.toString();
+      final parent = widget.parentContext;
+      Navigator.pop(context);
+      await Future<void>.delayed(Duration.zero);
+      if (!parent.mounted) return;
+      final result = await Navigator.of(parent).push<Object?>(
+        MaterialPageRoute<Object?>(
+          builder: (_) => CollectorReceivePaymentScreen(
+            customerId: cid,
+            customerSnapshot: Map<String, dynamic>.from(widget.row),
+            billYear: year,
+            billMonth: month,
+            billAmount: amount,
+            billLabel: label,
+            billPackageName: pkg,
+            preselectInvoiceIds: [invoiceId],
+          ),
+        ),
+      );
+      if (result is Map &&
+          (result['success'] == true || result['paid_invoice_ids'] != null)) {
+        await widget.onRefreshCustomers?.call();
+      }
+      return;
+    }
+
     final ensured = await context.read<CollectorProvider>().ensureMonthInvoice(
       cid,
       year: year,
@@ -505,26 +626,30 @@ class _CollectorCustomerDetailPanelState
     final pppAuth = _pppSession['auth_mode']?.toString();
 
     final cid = _customerId;
-    final isIsolir = st == 'suspended';
-    final isInactive = st == 'inactive';
+    final isIsolir =
+        st == 'suspended' || st == 'suspend' || st == 'isolir' || st == 'isolated';
+    final isInactive = st == 'inactive' || st == 'nonaktif';
     final isPaid = ps == 'paid' || (ps == 'no_invoice' && lifePs == 'paid');
     final isLifetimeNew = lifePs == 'no_invoice';
-    // Belum bayar = punya tagihan unpaid/overdue; bukan baru / nonaktif.
+    // Belum bayar = punya tagihan unpaid/overdue; bukan baru / nonaktif / isolir.
     final isUnpaidLike =
-        !isInactive && !isLifetimeNew && (ps == 'unpaid' || ps == 'overdue');
-    final hasUnpaidInvoiceInHistory =
+        !isInactive &&
+        !isIsolir &&
+        !isLifetimeNew &&
+        (ps == 'unpaid' || ps == 'overdue');
+    // Isolir/nonaktif: tidak buat tagihan baru. Isolir hanya boleh lunasi
+    // tunggakan yang sudah ada (invoice unpaid di riwayat).
+    final hasExistingUnpaidInvoice =
         !_loadingDetail &&
-        (_history.any((inv) {
-              final s = (inv['status']?.toString() ?? '').toLowerCase();
-              return s.isNotEmpty && s != 'paid';
-            }) ||
-            _billingMonths.any((m) => m['paid'] != true));
-    // Terisolir tetap bisa ditagih bila ada tunggakan (ringkasan atau riwayat faktur).
+        _history.any((inv) {
+          final s = (inv['status']?.toString() ?? '').toLowerCase();
+          return s == 'unpaid' || s == 'overdue';
+        });
     final showTagih =
         cid != null &&
         !isInactive &&
         !isPaid &&
-        (isUnpaidLike || (isIsolir && hasUnpaidInvoiceInHistory));
+        (isUnpaidLike || (isIsolir && hasExistingUnpaidInvoice));
     final showResi = !isIsolir && !isInactive && isPaid;
 
     late String badge;
@@ -795,11 +920,15 @@ class _CollectorCustomerDetailPanelState
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
-                'Tap bulan untuk menagih — kode invoice dibuat otomatis. Centang hijau = lunas.',
+              Text(
+                _billingCalendarFallback
+                    ? 'Kalender perkiraan (API live belum siap). Tap bulan tetap mencoba buat invoice.'
+                    : 'Tap bulan untuk menagih — kode invoice dibuat otomatis. Centang hijau = lunas.',
                 style: TextStyle(
                   fontSize: 12,
-                  color: FieldCollectorColors.onSurfaceVariant,
+                  color: _billingCalendarFallback
+                      ? const Color(0xFF9A6700)
+                      : FieldCollectorColors.onSurfaceVariant,
                   height: 1.35,
                 ),
               ),

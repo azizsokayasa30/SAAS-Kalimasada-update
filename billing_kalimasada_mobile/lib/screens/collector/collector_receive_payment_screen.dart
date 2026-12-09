@@ -82,37 +82,34 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
   bool _submitting = false;
   bool _paymentSucceeded = false;
 
-  /// 0 = hanya tagihan terpilih; 1–12 = bayar di muka dari bulan acuan.
-  int _prepaidMonths = 0;
-  bool _loadingPrepaid = false;
-  String? _prepaidError;
-  Map<String, dynamic>? _prepaidPreview;
-  /// Invoice yang baru di-ensure untuk rentang bayar di muka / kalender.
+  /// Invoice yang baru di-ensure untuk bulan tercentang.
   late List<int> _ensuredFocusIds = [...widget.preselectInvoiceIds];
 
-  /// Checklist nama bulan (mode masuk dari kalender).
+  /// Checklist bulan (pola kalender kemarin — dipakai juga dari tombol Tagih).
   List<Map<String, dynamic>> _monthChoices = [];
   final Set<String> _checkedMonthKeys = {};
   bool _loadingMonthChoices = false;
   bool _togglingMonth = false;
 
-  /// Mode tap kalender: fokus satu bulan, invoice dibuat saat bayar.
-  bool get _monthFocusMode =>
-      widget.billYear != null &&
-      widget.billMonth != null &&
-      widget.billMonth! >= 1 &&
-      widget.billMonth! <= 12;
+  int get _anchorYear {
+    final y = widget.billYear;
+    if (y != null && y > 2000) return y;
+    return DateTime.now().year;
+  }
+
+  int get _anchorMonth {
+    final m = widget.billMonth;
+    if (m != null && m >= 1 && m <= 12) return m;
+    return DateTime.now().month;
+  }
 
   String get _pendingMonthLabel {
     final raw = widget.billLabel?.trim() ?? '';
     if (raw.isNotEmpty) return raw;
-    final y = widget.billYear;
-    final m = widget.billMonth;
-    if (y == null || m == null) return '';
     try {
-      return DateFormat('MMMM yyyy', 'id_ID').format(DateTime(y, m, 1));
+      return DateFormat('MMMM yyyy', 'id_ID').format(DateTime(_anchorYear, _anchorMonth, 1));
     } catch (_) {
-      return '$m/$y';
+      return '$_anchorMonth/$_anchorYear';
     }
   }
 
@@ -131,30 +128,8 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
   }
 
   Set<String> _focusPeriodKeys() {
-    if (_monthFocusMode && _checkedMonthKeys.isNotEmpty) {
-      return {..._checkedMonthKeys};
-    }
-    final keys = <String>{};
-    final count = _prepaidMonths >= 1 ? _prepaidMonths : 1;
-    int y;
-    int m;
-    if (_monthFocusMode) {
-      y = widget.billYear!;
-      m = widget.billMonth!;
-    } else {
-      final now = DateTime.now();
-      y = now.year;
-      m = now.month;
-    }
-    for (var i = 0; i < count; i++) {
-      keys.add(_periodKey(y, m));
-      m += 1;
-      if (m > 12) {
-        m = 1;
-        y += 1;
-      }
-    }
-    return keys;
+    if (_checkedMonthKeys.isNotEmpty) return {..._checkedMonthKeys};
+    return {_periodKey(_anchorYear, _anchorMonth)};
   }
 
   @override
@@ -164,23 +139,18 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
       if (!mounted) return;
       final col = context.read<CollectorProvider>();
       if (col.me == null) col.fetchMe();
-      if (_monthFocusMode) {
-        await _initMonthChoices();
-      } else {
-        await _loadInvoices();
-      }
+      await _initMonthChoices();
     });
   }
 
   Future<void> _initMonthChoices() async {
-    if (!_monthFocusMode) return;
     setState(() => _loadingMonthChoices = true);
     try {
       final cal = await context.read<CollectorProvider>().fetchCustomerBillingCalendar(
         widget.customerId,
       );
-      final startY = widget.billYear!;
-      final startM = widget.billMonth!;
+      final startY = _anchorYear;
+      final startM = _anchorMonth;
       final defaultAmt = (widget.billAmount ??
               _coerceNum(widget.customerSnapshot?['package_price']) ??
               _coerceNum(cal?['amount_per_month']) ??
@@ -252,7 +222,6 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
   }
 
   Future<void> _syncCheckedMonths() async {
-    if (!_monthFocusMode) return;
     final col = context.read<CollectorProvider>();
     final ids = <int>[...widget.preselectInvoiceIds];
     for (final key in _checkedMonthKeys) {
@@ -285,33 +254,6 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
       _ensuredFocusIds = ids.toSet().toList();
     });
     await _loadInvoices();
-  }
-
-  Future<void> _onMonthChoiceToggle(Map<String, dynamic> choice, bool? checked) async {
-    if (_submitting || _togglingMonth) return;
-    if (choice['paid'] == true) return;
-    final key = choice['key']?.toString() ?? '';
-    if (key.isEmpty) return;
-    final want = checked == true;
-    if (want == _checkedMonthKeys.contains(key)) return;
-
-    setState(() => _togglingMonth = true);
-    if (want) {
-      _checkedMonthKeys.add(key);
-    } else {
-      // Minimal satu bulan tetap terpilih.
-      if (_checkedMonthKeys.length <= 1) {
-        setState(() => _togglingMonth = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Pilih minimal satu bulan.')),
-        );
-        return;
-      }
-      _checkedMonthKeys.remove(key);
-    }
-    setState(() {});
-    await _syncCheckedMonths();
-    if (mounted) setState(() => _togglingMonth = false);
   }
 
   String get _monthFilterSummary {
@@ -412,28 +354,6 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
                               child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.center,
                                 children: [
-                                  SizedBox(
-                                    width: 28,
-                                    height: 28,
-                                    child: paid
-                                        ? const Icon(
-                                            Icons.check_circle_rounded,
-                                            color: Color(0xFF16A34A),
-                                            size: 26,
-                                          )
-                                        : Icon(
-                                            checked
-                                                ? Icons.check_circle_rounded
-                                                : Icons.circle_outlined,
-                                            color: checked
-                                                ? FieldCollectorColors
-                                                    .primaryContainer
-                                                : FieldCollectorColors
-                                                    .outlineVariant,
-                                            size: 26,
-                                          ),
-                                  ),
-                                  const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
                                       crossAxisAlignment:
@@ -465,6 +385,28 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
                                         ),
                                       ],
                                     ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  SizedBox(
+                                    width: 28,
+                                    height: 28,
+                                    child: paid
+                                        ? const Icon(
+                                            Icons.check_circle_rounded,
+                                            color: Color(0xFF16A34A),
+                                            size: 26,
+                                          )
+                                        : Icon(
+                                            checked
+                                                ? Icons.check_circle_rounded
+                                                : Icons.circle_outlined,
+                                            color: checked
+                                                ? FieldCollectorColors
+                                                    .primaryContainer
+                                                : FieldCollectorColors
+                                                    .outlineVariant,
+                                            size: 26,
+                                          ),
                                   ),
                                 ],
                               ),
@@ -531,107 +473,23 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
     return sum;
   }
 
-  /// Total sebelum diskon: bayar di muka (preview) atau tagihan terpilih / manual.
+  /// Total sebelum diskon: bulan tercentang / tagihan terpilih / manual.
   num _grossBeforeDiscount() {
-    if (_monthFocusMode) {
-      final selectedSum = _grossFromSelectedInvoices();
-      if (selectedSum > 0) return selectedSum;
-      num fromChoices = 0;
-      for (final c in _monthChoices) {
-        final key = c['key']?.toString() ?? '';
-        if (!_checkedMonthKeys.contains(key) || c['paid'] == true) continue;
-        fromChoices += _coerceNum(c['amount']) ?? 0;
-      }
-      if (fromChoices > 0) return fromChoices;
-      return widget.billAmount ??
-          _coerceNum(widget.customerSnapshot?['package_price']) ??
-          0;
+    final selectedSum = _grossFromSelectedInvoices();
+    if (selectedSum > 0) return selectedSum;
+    num fromChoices = 0;
+    for (final c in _monthChoices) {
+      final key = c['key']?.toString() ?? '';
+      if (!_checkedMonthKeys.contains(key) || c['paid'] == true) continue;
+      fromChoices += _coerceNum(c['amount']) ?? 0;
     }
-    if (_prepaidMonths >= 1) {
-      final previewTotal = _coerceNum(_prepaidPreview?['payable_total']);
-      if (previewTotal != null) return previewTotal;
-      final per = _coerceNum(widget.customerSnapshot?['package_price']) ?? 0;
-      return per * _prepaidMonths;
-    }
-    if (_invoices.isNotEmpty) return _grossFromSelectedInvoices();
-    return _parseNonNegativeInt(_manualGross.text);
-  }
-
-  Future<void> _loadPrepaidPreview() async {
-    if (_prepaidMonths < 1) {
-      setState(() {
-        _prepaidPreview = null;
-        _prepaidError = null;
-        _loadingPrepaid = false;
-        _ensuredFocusIds = [...widget.preselectInvoiceIds];
-      });
-      await _loadInvoices();
-      return;
-    }
-    setState(() {
-      _loadingPrepaid = true;
-      _prepaidError = null;
-    });
-    try {
-      final qs = StringBuffer(
-        '/api/mobile-adapter/collector/customer-prepaid-preview/${widget.customerId}?months=$_prepaidMonths',
-      );
-      if (_monthFocusMode) {
-        qs.write('&start_year=${widget.billYear}&start_month=${widget.billMonth}');
-      }
-      final r = await ApiClient.get(qs.toString());
-      final body = ApiClient.decodeJsonObject(r, debugLabel: 'collector/prepaid-preview');
-      if (!mounted) return;
-      if (r.statusCode != 200 || body['success'] != true || body['data'] is! Map) {
-        setState(() {
-          _prepaidError = body['message']?.toString() ?? 'Gagal preview bayar di muka';
-          _prepaidPreview = null;
-          _loadingPrepaid = false;
-        });
-        return;
-      }
-      final preview = Map<String, dynamic>.from(body['data'] as Map);
-
-      // Langsung buat invoice agar kode muncul di daftar tagihan.
-      final ensured = await context.read<CollectorProvider>().ensurePrepaidInvoices(
-        widget.customerId,
-        months: _prepaidMonths,
-        startYear: _monthFocusMode ? widget.billYear : null,
-        startMonth: _monthFocusMode ? widget.billMonth : null,
-      );
-      if (!mounted) return;
-      if (ensured.error != null) {
-        setState(() {
-          _prepaidPreview = preview;
-          _prepaidError = ensured.error;
-          _loadingPrepaid = false;
-        });
-        return;
-      }
-      final ids = <int>[];
-      final rawIds = ensured.data?['invoice_ids'];
-      if (rawIds is List) {
-        for (final v in rawIds) {
-          final id = int.tryParse(v.toString());
-          if (id != null && id > 0) ids.add(id);
-        }
-      }
-      setState(() {
-        _prepaidPreview = preview;
-        _ensuredFocusIds = ids;
-        _loadingPrepaid = false;
-        _prepaidError = null;
-      });
-      _clampDiscountToGross();
-      await _loadInvoices();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _prepaidError = e.toString();
-        _prepaidPreview = null;
-        _loadingPrepaid = false;
-      });
-    }
+    if (fromChoices > 0) return fromChoices;
+    if (_invoices.isNotEmpty) return 0;
+    final manual = _parseNonNegativeInt(_manualGross.text);
+    if (manual > 0) return manual;
+    return widget.billAmount ??
+        _coerceNum(widget.customerSnapshot?['package_price']) ??
+        0;
   }
 
   int _discountParsedClamped() {
@@ -673,23 +531,19 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
           ...widget.preselectInvoiceIds,
           ..._ensuredFocusIds,
         }.where(allIds.contains).toList();
-        // Mode kalender / prepaid: tampilkan invoice rentang bulan yang dipilih.
-        var visible = list;
-        if (_monthFocusMode || _prepaidMonths >= 1) {
-          final focusKeys = _focusPeriodKeys();
-          visible = list.where((inv) {
-            final id = _coerceNum(inv['id'])?.toInt();
-            if (id != null && prefer.contains(id)) return true;
-            final key = _invoicePeriodKey(inv);
-            return key != null && focusKeys.contains(key);
-          }).toList();
-          // Urutkan naik menurut periode.
-          visible.sort((a, b) {
-            final ka = _invoicePeriodKey(a) ?? '';
-            final kb = _invoicePeriodKey(b) ?? '';
-            return ka.compareTo(kb);
-          });
-        }
+        // Checklist bulan: tampilkan invoice untuk bulan yang dicentang.
+        final focusKeys = _focusPeriodKeys();
+        var visible = list.where((inv) {
+          final id = _coerceNum(inv['id'])?.toInt();
+          if (id != null && prefer.contains(id)) return true;
+          final key = _invoicePeriodKey(inv);
+          return key != null && focusKeys.contains(key);
+        }).toList();
+        visible.sort((a, b) {
+          final ka = _invoicePeriodKey(a) ?? '';
+          final kb = _invoicePeriodKey(b) ?? '';
+          return ka.compareTo(kb);
+        });
         final visibleIds = visible
             .map((m) => _coerceNum(m['id'])?.toInt())
             .whereType<int>()
@@ -699,10 +553,9 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
           ..addAll(
             prefer.isNotEmpty
                 ? prefer.where(visibleIds.contains)
-                : ((_monthFocusMode || _prepaidMonths >= 1) ? visibleIds : allIds),
+                : visibleIds,
           );
-        _invoices =
-            (_monthFocusMode || _prepaidMonths >= 1) ? visible : list;
+        _invoices = visible;
         _clampDiscountToGross();
       } else {
         _invoiceError = body['message']?.toString() ?? 'Gagal memuat tagihan';
@@ -765,34 +618,15 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
 
   Future<void> _submit() async {
     if (_paymentSucceeded || _submitting) return;
-    if (_prepaidMonths >= 1) {
-      if (_loadingPrepaid) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Tunggu preview bayar di muka selesai.')),
-        );
-        return;
-      }
-      if (_prepaidError != null || _prepaidPreview == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_prepaidError ?? 'Preview bayar di muka belum siap.')),
-        );
-        return;
-      }
-      final payable = _coerceNum(_prepaidPreview?['payable_total'])?.round() ?? 0;
-      if (payable <= 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Semua bulan yang dipilih sudah lunas.')),
-        );
-        return;
-      }
-    } else if (_monthFocusMode && _selectedIds.isEmpty) {
+    if (_checkedMonthKeys.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Centang minimal satu bulan yang mau dibayar.')),
       );
       return;
-    } else if (!_monthFocusMode && _invoices.isNotEmpty && _selectedIds.isEmpty) {
+    }
+    if (_selectedIds.isEmpty && _invoices.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pilih minimal satu tagihan, atau aktifkan bayar di muka.')),
+        const SnackBar(content: Text('Centang minimal satu bulan yang mau dibayar.')),
       );
       return;
     }
@@ -812,15 +646,21 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
 
     setState(() => _submitting = true);
     try {
-      // Mode bayar di muka / bulan kalender: server yang siapkan invoice saat bayar.
-      final idsForSubmit = _prepaidMonths >= 1
-          ? <String>[]
-          : _selectedIds.map((e) => e.toString()).toList();
+      final idsForSubmit = _selectedIds.map((e) => e.toString()).toList();
       final idsJson = jsonEncode(idsForSubmit);
       final disc = _discountParsedClamped();
-      // Kirim bulan acuan kalender (satu bulan ATAU titik mulai bayar di muka).
-      final useBillPeriod = _monthFocusMode &&
-          (_prepaidMonths >= 1 || idsForSubmit.isEmpty);
+      // Jika invoice belum siap, kirim bulan acuan dari checklist.
+      final useBillPeriod = idsForSubmit.isEmpty;
+      var billY = _anchorYear;
+      var billM = _anchorMonth;
+      if (useBillPeriod && _checkedMonthKeys.isNotEmpty) {
+        final key = _checkedMonthKeys.toList()..sort();
+        final parts = key.first.split('-');
+        if (parts.length == 2) {
+          billY = int.tryParse(parts[0]) ?? billY;
+          billM = int.tryParse(parts[1]) ?? billM;
+        }
+      }
       final fields = <String, String>{
         'customer_id': widget.customerId.toString(),
         'payment_amount': finalAmt.toString(),
@@ -828,10 +668,9 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
         'payment_method': _method,
         'notes': _notes.text.trim(),
         'invoice_ids': idsJson,
-        if (_prepaidMonths >= 1) 'prepaid_months': _prepaidMonths.toString(),
         if (useBillPeriod) ...{
-          'bill_year': widget.billYear!.toString(),
-          'bill_month': widget.billMonth!.toString(),
+          'bill_year': billY.toString(),
+          'bill_month': billM.toString(),
         },
       };
       final files = <http.MultipartFile>[];
@@ -907,29 +746,6 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
     } finally {
       if (mounted && !_paymentSucceeded) setState(() => _submitting = false);
     }
-  }
-
-  List<Widget> _buildPrepaidPeriodTiles() {
-    final raw = _prepaidPreview?['periods'];
-    final periods = raw is List ? raw.whereType<Map>().toList() : const <Map>[];
-    if (periods.isEmpty) {
-      return [
-        const Text(
-          'Tidak ada periode tagihan.',
-          style: TextStyle(color: FieldCollectorColors.onSurfaceVariant),
-        ),
-      ];
-    }
-    return [
-      for (final p in periods)
-        _buildPendingMonthTile(
-          label: p['label']?.toString() ?? '',
-          amount: (_coerceNum(p['amount']) ?? 0).round(),
-          packageName: widget.billPackageName,
-          alreadyPaid: p['will_charge'] != true,
-          existingInvoice: p['invoice_id'] != null && p['will_create'] != true,
-        ),
-    ];
   }
 
   Widget _buildPendingMonthTile({
@@ -1083,163 +899,75 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
             ),
           ),
           const SizedBox(height: 16),
-          if (_monthFocusMode) ...[
-            const Text('Pilih bulan', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-            const SizedBox(height: 6),
-            const Text(
-              'Filter bulan yang mau dibayar. Invoice dibuat otomatis untuk bulan terpilih.',
-              style: TextStyle(fontSize: 12, color: FieldCollectorColors.onSurfaceVariant, height: 1.35),
-            ),
-            const SizedBox(height: 8),
-            if (_loadingMonthChoices || _togglingMonth)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Center(
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: FieldCollectorColors.primaryContainer,
-                    ),
+          const Text('Pilih bulan', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+          const SizedBox(height: 6),
+          const Text(
+            'Centang bulan yang mau dibayar. Invoice dibuat otomatis untuk bulan terpilih.',
+            style: TextStyle(fontSize: 12, color: FieldCollectorColors.onSurfaceVariant, height: 1.35),
+          ),
+          const SizedBox(height: 8),
+          if (_loadingMonthChoices || _togglingMonth)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: FieldCollectorColors.primaryContainer,
                   ),
                 ),
-              )
-            else
-              Material(
-                color: Colors.white,
+              ),
+            )
+          else
+            Material(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
                 borderRadius: BorderRadius.circular(12),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: _submitting ? null : _openMonthFilterSheet,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: FieldCollectorColors.outlineVariant),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.filter_list_rounded,
-                          size: 20,
-                          color: FieldCollectorColors.primaryContainer,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            _monthFilterSummary,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                        const Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          color: FieldCollectorColors.onSurfaceVariant,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-          ] else ...[
-            const Text('Bayar di muka', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-            const SizedBox(height: 6),
-            const Text(
-              'Contoh: pilih 3 bulan → langsung dibuat 3 kode invoice (satu per bulan), lalu dilunasi sekaligus.',
-              style: TextStyle(fontSize: 12, color: FieldCollectorColors.onSurfaceVariant, height: 1.35),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: FieldCollectorColors.outlineVariant),
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<int>(
-                  isExpanded: true,
-                  value: _prepaidMonths,
-                  items: [
-                    const DropdownMenuItem(
-                      value: 0,
-                      child: Text('Tidak — hanya tagihan terpilih'),
-                    ),
-                    for (var m = 1; m <= 12; m++)
-                      DropdownMenuItem(
-                        value: m,
-                        child: Text(
-                          m == 1 ? '1 bulan (bulan ini)' : '$m bulan dari bulan ini',
-                        ),
-                      ),
-                  ],
-                  onChanged: _submitting
-                      ? null
-                      : (v) {
-                          if (v == null) return;
-                          setState(() => _prepaidMonths = v);
-                          _loadPrepaidPreview();
-                        },
-                ),
-              ),
-            ),
-            if (_prepaidMonths >= 1) ...[
-              const SizedBox(height: 8),
-              if (_loadingPrepaid)
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Center(
-                    child: SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: FieldCollectorColors.primaryContainer,
-                      ),
-                    ),
-                  ),
-                )
-              else if (_prepaidError != null)
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Text(_prepaidError!, style: const TextStyle(color: Colors.red, fontSize: 12)),
-                )
-              else if (_prepaidPreview != null) ...[
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
+                onTap: _submitting ? null : _openMonthFilterSheet,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF0F7FF),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: FieldCollectorColors.outlineVariant),
                   ),
-                  child: Text(
-                    'Total bayar di muka: ${_rupiah(_coerceNum(_prepaidPreview!['payable_total']))}',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.filter_list_rounded,
+                        size: 20,
+                        color: FieldCollectorColors.primaryContainer,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _monthFilterSummary,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                      const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: FieldCollectorColors.onSurfaceVariant,
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ],
-          ],
+              ),
+            ),
           const SizedBox(height: 16),
-          Text(
-            _monthFocusMode
-                ? 'Detail invoice terpilih'
-                : (_prepaidMonths >= 1
-                    ? 'Rincian bulan bayar di muka'
-                    : 'Tagihan belum lunas'),
-            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+          const Text(
+            'Detail invoice terpilih',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
           ),
           const SizedBox(height: 8),
-          if (_loadingInvoices ||
-              _loadingMonthChoices ||
-              _togglingMonth ||
-              (_prepaidMonths >= 1 && _loadingPrepaid))
+          if (_loadingInvoices || _loadingMonthChoices || _togglingMonth)
             const Padding(
               padding: EdgeInsets.all(24),
               child: Center(child: CircularProgressIndicator(color: FieldCollectorColors.primaryContainer)),
@@ -1254,17 +982,21 @@ class _CollectorReceivePaymentScreenState extends State<CollectorReceivePaymentS
                 ],
               ),
             )
-          else if (_invoices.isEmpty && _prepaidMonths >= 1 && _prepaidPreview != null)
-            ..._buildPrepaidPeriodTiles()
-          else if (_monthFocusMode && _invoices.isEmpty)
-            _buildPendingMonthTile(
-              label: _pendingMonthLabel,
-              amount: (widget.billAmount ??
-                      _coerceNum(widget.customerSnapshot?['package_price']) ??
-                      0)
-                  .round(),
-              packageName: widget.billPackageName,
-            )
+          else if (_invoices.isEmpty && _checkedMonthKeys.isNotEmpty)
+            ...[
+              for (final c in _monthChoices)
+                if (_checkedMonthKeys.contains(c['key']?.toString()) &&
+                    c['paid'] != true)
+                  _buildPendingMonthTile(
+                    label: c['label']?.toString() ?? _pendingMonthLabel,
+                    amount: (_coerceNum(c['amount']) ??
+                            widget.billAmount ??
+                            _coerceNum(widget.customerSnapshot?['package_price']) ??
+                            0)
+                        .round(),
+                    packageName: widget.billPackageName,
+                  ),
+            ]
           else if (_invoices.isEmpty)
             Container(
               width: double.infinity,

@@ -64,6 +64,19 @@ async function getBillingManager() {
     return require('./billing');
 }
 
+async function customerBlocksTagihNotifications(customerId) {
+    try {
+        const bm = await getBillingManager();
+        const cust = await bm.getCustomerById(Number(customerId));
+        if (!cust) return true;
+        const { classifyBucket } = require('./customerStatus');
+        const bucket = classifyBucket(cust.status);
+        return bucket === 'isolir' || bucket === 'inactive';
+    } catch (_) {
+        return false;
+    }
+}
+
 async function notifyCollectorsForCustomerIds(customerId, kind, refId, title, body) {
     try {
         const bm = await getBillingManager();
@@ -80,7 +93,39 @@ function notifyCollector(collectorId, kind, refId, title, body) {
     return upsertCollectorNotification(collectorId, kind, refId, title, body);
 }
 
-function notifyNewInvoice(customerId, invoiceId, invoiceNumber, amountLabel) {
+/**
+ * Hapus notifikasi "Tagihan baru" untuk pelanggan Isolir/Nonaktif
+ * supaya kolektor tidak digoda menagih lagi.
+ */
+function clearTagihNotificationsForCustomer(customerId) {
+    const cid = parseInt(customerId, 10);
+    if (!Number.isFinite(cid) || cid <= 0) return Promise.resolve(0);
+    return new Promise((resolve) => {
+        db.run(
+            `DELETE FROM collector_field_notifications
+             WHERE kind = 'NEW_INVOICE'
+               AND ref_id IN (
+                 SELECT 'INV-' || CAST(i.id AS TEXT)
+                 FROM invoices i
+                 WHERE i.customer_id = ?
+               )`,
+            [cid],
+            function (err) {
+                if (err) {
+                    logger.warn('[collector-field-notifications] clearTagih:', err.message);
+                    return resolve(0);
+                }
+                resolve(this.changes || 0);
+            }
+        );
+    });
+}
+
+async function notifyNewInvoice(customerId, invoiceId, invoiceNumber, amountLabel) {
+    // Isolir / Nonaktif: kolektor tidak dapat notifikasi menagih.
+    if (await customerBlocksTagihNotifications(customerId)) {
+        return;
+    }
     const ref = `INV-${invoiceId}`;
     const title = 'Tagihan baru';
     const body = `${invoiceNumber || 'Invoice'}${amountLabel ? ` · ${amountLabel}` : ''}`.trim();
@@ -133,5 +178,7 @@ module.exports = {
     notifyCustomerIsolir,
     notifyPaymentCancelled,
     notifyAdminRemittanceRecorded,
-    notifyAdminRecordedCollectorPayment
+    notifyAdminRecordedCollectorPayment,
+    clearTagihNotificationsForCustomer,
+    customerBlocksTagihNotifications
 };

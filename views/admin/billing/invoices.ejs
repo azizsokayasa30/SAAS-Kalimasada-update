@@ -10,37 +10,418 @@
     <link href="/vendor/bootstrap-icons/bootstrap-icons.css" rel="stylesheet">
     <link href="/css/admin-mobile.css" rel="stylesheet">
     <style>
+        :root {
+            --inv-accent: #2563eb;
+            --inv-accent-soft: rgba(37, 99, 235, 0.1);
+            --inv-border: rgba(15, 23, 42, 0.1);
+            --inv-surface: #ffffff;
+            --inv-surface-2: #f5f8fc;
+            --inv-text: #0f172a;
+            --inv-muted: #64748b;
+            --inv-radius: 14px;
+        }
+        html[data-theme='dark'] {
+            --inv-accent: #60a5fa;
+            --inv-accent-soft: rgba(96, 165, 250, 0.14);
+            --inv-border: rgba(226, 232, 240, 0.12);
+            --inv-surface: #1a2332;
+            --inv-surface-2: #121a26;
+            --inv-text: #e8eef7;
+            --inv-muted: #94a3b8;
+        }
+
         .toast {
             position: fixed;
             top: 20px;
             right: 20px;
             z-index: 9999;
             min-width: 300px;
+            max-width: min(420px, calc(100vw - 2rem));
         }
+        /* theme-system: small { color: var(--text-muted) } → teks toast sukses/error jadi pudar */
+        #toast-container .toast.bg-success,
+        #toast-container .toast.bg-danger,
+        #toast-container .toast.bg-primary,
+        #toast-container .toast.bg-info {
+            color: #ffffff !important;
+        }
+        #toast-container .toast.bg-warning {
+            color: #212529 !important;
+        }
+        #toast-container .toast .toast-body,
+        #toast-container .toast .toast-body strong,
+        #toast-container .toast .toast-body small,
+        #toast-container .toast .toast-body span {
+            color: inherit !important;
+            opacity: 1 !important;
+        }
+        #toast-container .toast.bg-success .toast-body small,
+        #toast-container .toast.bg-danger .toast-body small,
+        #toast-container .toast.bg-primary .toast-body small,
+        #toast-container .toast.bg-info .toast-body small {
+            color: rgba(255, 255, 255, 0.95) !important;
+        }
+        #createdInvoiceCard { display: none; }
+
+        .inv-page-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            gap: 1rem;
+            flex-wrap: wrap;
+            margin: 0.75rem 0 1.35rem;
+            padding-bottom: 1rem;
+            border-bottom: 1px solid var(--inv-border);
+        }
+        .inv-page-head h1 {
+            margin: 0;
+            font-size: 1.55rem;
+            font-weight: 720;
+            letter-spacing: -0.02em;
+            color: var(--inv-text);
+        }
+        .inv-page-head p {
+            margin: 0.35rem 0 0;
+            color: var(--inv-muted);
+            font-size: 0.92rem;
+            max-width: 36rem;
+        }
+        .inv-page-head .btn {
+            border-radius: 10px;
+        }
+
+        .inv-panel {
+            background: var(--inv-surface);
+            border: 1px solid var(--inv-border);
+            border-radius: var(--inv-radius);
+            overflow: visible;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        }
+        .inv-panel-head {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.85rem;
+            padding: 1.05rem 1.2rem;
+            border-bottom: 1px solid var(--inv-border);
+            background: linear-gradient(180deg, var(--inv-surface-2), transparent);
+            border-radius: var(--inv-radius) var(--inv-radius) 0 0;
+            overflow: hidden;
+        }
+        .inv-panel-head .inv-ico {
+            width: 2.35rem;
+            height: 2.35rem;
+            border-radius: 11px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--inv-accent-soft);
+            color: var(--inv-accent);
+            flex-shrink: 0;
+            font-size: 1.05rem;
+        }
+        .inv-panel-head h5 {
+            margin: 0;
+            font-size: 1.05rem;
+            font-weight: 700;
+            color: var(--inv-text);
+        }
+        .inv-panel-head .inv-sub {
+            margin: 0.2rem 0 0;
+            font-size: 0.8rem;
+            color: var(--inv-muted);
+            line-height: 1.35;
+        }
+        .inv-panel-body {
+            padding: 1.15rem 1.2rem 1.3rem;
+        }
+
+        .inv-panel .form-label {
+            font-size: 0.8rem;
+            font-weight: 650;
+            letter-spacing: 0.01em;
+            color: var(--inv-muted) !important;
+            margin-bottom: 0.35rem;
+        }
+        .inv-panel .form-control,
+        .inv-panel .form-select,
+        #bulkMonthDropdownBtn {
+            border-radius: 10px !important;
+            border-color: var(--inv-border) !important;
+            min-height: 2.55rem;
+            padding-top: 0.55rem;
+            padding-bottom: 0.55rem;
+        }
+        .inv-panel .form-control:focus,
+        .inv-panel .form-select:focus,
+        #bulkMonthDropdownBtn:focus {
+            border-color: var(--inv-accent) !important;
+            box-shadow: 0 0 0 3px var(--inv-accent-soft) !important;
+        }
+        .inv-panel .form-text {
+            color: var(--inv-muted) !important;
+            font-size: 0.78rem;
+        }
+
+        .inv-seg {
+            display: inline-flex;
+            flex-wrap: wrap;
+            gap: 0.3rem;
+            padding: 0.28rem;
+            border-radius: 12px;
+            background: var(--inv-surface-2);
+            border: 1px solid var(--inv-border);
+        }
+        .inv-seg .btn {
+            border: 0 !important;
+            border-radius: 9px !important;
+            font-weight: 650;
+            font-size: 0.85rem;
+            padding: 0.45rem 0.9rem;
+            color: var(--inv-muted) !important;
+            background: transparent !important;
+            box-shadow: none !important;
+        }
+        .inv-seg .btn.btn-primary,
+        .inv-seg .btn.btn-success,
+        .inv-seg .btn.btn-secondary,
+        .inv-seg .btn.is-active {
+            background: var(--inv-accent) !important;
+            color: #fff !important;
+        }
+        html[data-theme='dark'] .inv-seg .btn.btn-primary,
+        html[data-theme='dark'] .inv-seg .btn.btn-success,
+        html[data-theme='dark'] .inv-seg .btn.btn-secondary,
+        html[data-theme='dark'] .inv-seg .btn.is-active {
+            color: #0b1f44 !important;
+        }
+        .inv-seg .btn.btn-outline-primary,
+        .inv-seg .btn.btn-outline-success,
+        .inv-seg .btn.btn-outline-secondary {
+            background: transparent !important;
+            color: var(--inv-muted) !important;
+        }
+
+        .inv-amount-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 0.75rem;
+        }
+        @media (max-width: 768px) {
+            .inv-amount-grid { grid-template-columns: 1fr; }
+        }
+        .inv-amount-grid .inv-field-total .form-control {
+            font-weight: 700;
+            color: var(--inv-accent) !important;
+        }
+
+        .inv-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.55rem;
+            margin-top: 0.35rem;
+        }
+        .inv-actions .btn {
+            border-radius: 10px;
+            font-weight: 650;
+            padding: 0.55rem 1.05rem;
+        }
+        .inv-actions .btn-primary {
+            background: var(--inv-accent) !important;
+            border-color: var(--inv-accent) !important;
+        }
+
         .invoice-preview-card {
             position: sticky;
             top: 1rem;
+            z-index: 2;
         }
+        .inv-receipt {
+            background:
+                linear-gradient(180deg, var(--inv-accent-soft), transparent 42%),
+                var(--inv-surface);
+        }
+        .inv-receipt-total {
+            margin-top: 0.75rem;
+            padding: 0.9rem 1rem;
+            border-radius: 12px;
+            background: var(--inv-accent-soft);
+            border: 1px solid color-mix(in srgb, var(--inv-accent) 28%, transparent);
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 1rem;
+        }
+        .inv-receipt-total span:first-child {
+            color: var(--inv-muted);
+            font-size: 0.82rem;
+            font-weight: 650;
+        }
+        .inv-receipt-total #previewAmount,
+        .inv-receipt-total .inv-total-value {
+            font-size: 1.25rem;
+            font-weight: 780;
+            color: var(--inv-accent);
+            text-align: right;
+            word-break: break-word;
+        }
+
         .preview-row {
             display: flex;
             justify-content: space-between;
             gap: 1rem;
-            padding: 0.5rem 0;
-            border-bottom: 1px solid var(--bs-border-color, #e9ecef);
+            padding: 0.55rem 0;
+            border-bottom: 1px dashed var(--inv-border);
         }
-        .preview-row:last-child {
-            border-bottom: 0;
-        }
+        .preview-row:last-of-type { border-bottom: 0; }
         .preview-label {
-            color: #6c757d;
-            font-size: 0.875rem;
+            color: var(--inv-muted) !important;
+            font-size: 0.82rem;
         }
         .preview-value {
-            font-weight: 600;
+            font-weight: 650;
             text-align: right;
+            color: var(--inv-text) !important;
+            word-break: break-word;
+            max-width: 62%;
         }
-        #createdInvoiceCard {
+        .preview-empty-hint {
+            font-size: 0.82rem;
+            color: var(--inv-muted);
+            background: var(--inv-surface-2);
+            border: 1px dashed var(--inv-border);
+            border-radius: 10px;
+            padding: 0.75rem 0.85rem;
+        }
+        #inlinePreviewBox {
+            background: var(--inv-surface-2) !important;
+            border: 1px solid var(--inv-border) !important;
+            border-radius: 12px !important;
+            color: var(--inv-text) !important;
+        }
+
+        .inv-section-label {
+            display: flex;
+            align-items: center;
+            gap: 0.55rem;
+            margin: 1.6rem 0 0.85rem;
+            color: var(--inv-text);
+            font-weight: 720;
+            font-size: 0.95rem;
+        }
+        .inv-section-label::after {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background: var(--inv-border);
+        }
+
+        #bulkManualCard.inv-panel > .card-header,
+        #bulkManualCard .card-header {
             display: none;
+        }
+        #bulkManualCard .bulk-help {
+            color: var(--inv-text) !important;
+            background: var(--inv-accent-soft) !important;
+            border: 1px solid color-mix(in srgb, var(--inv-accent) 22%, transparent);
+            border-radius: 12px;
+            font-size: 0.88rem;
+            line-height: 1.45;
+        }
+        #bulkManualCard .bulk-selected-list,
+        #bulkManualCard .bulk-selected-list strong,
+        #bulkManualCard .form-label,
+        #bulkManualCard .fw-semibold {
+            color: inherit;
+        }
+        #bulkManualCard .bulk-selected-list {
+            color: var(--inv-text);
+            background: var(--inv-surface-2);
+            border: 1px solid var(--inv-border) !important;
+            border-radius: 12px !important;
+            padding: 0.35rem !important;
+        }
+        #bulkManualCard .bulk-selected-list .border-bottom {
+            border-color: var(--inv-border) !important;
+            border-radius: 10px;
+            padding: 0.55rem 0.45rem !important;
+            margin-bottom: 0.2rem;
+        }
+        #bulkManualCard .bulk-preview-box {
+            border: 1px solid var(--inv-border);
+            border-radius: 12px;
+            padding: 1rem 1.05rem;
+            background: var(--inv-surface-2);
+        }
+        #bulkManualCard .bulk-preview-box .preview-label {
+            color: var(--inv-muted) !important;
+        }
+        #bulkManualCard .bulk-preview-box .preview-value {
+            color: var(--inv-text) !important;
+        }
+        #bulkCreateBtn {
+            border-radius: 11px !important;
+            background: var(--inv-accent) !important;
+            border-color: var(--inv-accent) !important;
+            font-weight: 700;
+            padding: 0.7rem 1rem;
+        }
+
+        #bulkMonthPickerWrap {
+            position: relative;
+            z-index: 50;
+        }
+        .inv-month-summary {
+            cursor: pointer;
+            background: var(--inv-surface) !important;
+            color: var(--inv-text) !important;
+            user-select: none;
+        }
+        /* Dropdown in-flow supaya tidak terpotong overflow parent */
+        #bulkMonthDropdown.bulk-month-dropdown {
+            display: none;
+            margin-top: 0.4rem;
+            border-radius: 12px !important;
+            border: 1px solid var(--inv-border) !important;
+            background: var(--inv-surface) !important;
+            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+        }
+        #bulkMonthDropdown.bulk-month-dropdown.is-open {
+            display: block !important;
+        }
+        #bulkMonthChecklist .form-check {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            padding: 0.65rem 0.75rem;
+            margin: 0;
+            border-radius: 8px;
+            min-height: 2.6rem;
+        }
+        #bulkMonthChecklist .form-check:hover {
+            background: var(--inv-accent-soft);
+        }
+        #bulkMonthChecklist .form-check-label {
+            order: 1;
+            flex: 1 1 auto;
+            font-weight: 700;
+            cursor: pointer;
+            color: var(--inv-text) !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }
+        #bulkMonthChecklist .form-check-input {
+            order: 2;
+            float: none !important;
+            margin: 0 !important;
+            margin-left: auto !important;
+            flex: 0 0 auto;
+            width: 1.2rem;
+            height: 1.2rem;
+            cursor: pointer;
+        }
+        #bulkMonthChecklist .form-check-input {
+            cursor: pointer;
         }
     </style>
     <%- include('../../partials/theme-head') %>
@@ -51,12 +432,13 @@
             <%- include('../../partials/billing-sidebar') %>
 
             <main class="col-md-10 ms-sm-auto col-lg-10 px-md-4 main-content">
-                <div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
-                    <h1 class="h2">
-                        <i class="bi bi-file-plus"></i> Buat Invoice
-                    </h1>
+                <div class="inv-page-head pt-3">
+                    <div>
+                        <h1><i class="bi bi-receipt-cutoff me-1"></i> Buat Invoice</h1>
+                        <p>Satu pelanggan · satu atau beberapa bulan. Preview langsung di samping form sebelum disimpan.</p>
+                    </div>
                     <a href="/admin/billing/invoice-list" class="btn btn-outline-secondary">
-                        <i class="bi bi-receipt"></i> Semua Invoice
+                        <i class="bi bi-list-ul"></i> Semua Invoice
                     </a>
                 </div>
 
@@ -76,13 +458,17 @@
                     </div>
                 </div>
 
-                <div class="row">
-                    <div class="col-lg-7">
-                        <div class="card">
-                            <div class="card-header">
-                                <h5 class="card-title mb-0">Buat Tagihan Baru</h5>
+                <div class="row align-items-start g-3">
+                    <div class="col-md-7">
+                        <div class="inv-panel">
+                            <div class="inv-panel-head">
+                                <span class="inv-ico"><i class="bi bi-file-earmark-plus"></i></span>
+                                <div>
+                                    <h5>Buat Invoice</h5>
+                                    <p class="inv-sub">Satu pelanggan · centang 1 atau banyak bulan · nominal bisa disesuaikan</p>
+                                </div>
                             </div>
-                            <div class="card-body">
+                            <div class="inv-panel-body">
                                 <form id="addInvoiceForm">
                                     <div class="mb-3">
                                         <label for="invoice_type_select" class="form-label">Tipe Pelanggan</label>
@@ -96,7 +482,7 @@
                                         <input type="text" class="form-control" id="customerSearchInput" placeholder="Cari nama, username, no. hp, alamat..." autocomplete="off">
                                         <input type="hidden" id="customer_id" name="customer_id" value="">
                                         <div id="customerSuggestions" class="list-group position-absolute w-100" style="z-index:1060; max-height:320px; overflow:auto; display:none;"></div>
-                                        <div class="form-text">Dropdown rekomendasi muncul setelah mengetik minimal 3 huruf.</div>
+                                        <div class="form-text">Pilih satu pelanggan saja (ketik minimal 3 huruf).</div>
                                     </div>
                                     <div class="mb-3" id="member_select_group" style="display: none;">
                                         <label for="member_id" class="form-label">Member</label>
@@ -153,40 +539,217 @@
                                             <% } %>
                                         </select>
                                     </div>
-                                    <div class="mb-3">
-                                        <label for="base_amount" class="form-label">Harga Dasar (Sebelum PPN)</label>
-                                        <input type="number" class="form-control" id="base_amount" min="0" step="1">
-                                        <div class="form-text">Otomatis dari paket. Klik kolom ini untuk ubah nominal saja (PPN tetap mengikuti paket).</div>
+                                    <div class="mb-3 inv-amount-grid">
+                                        <div>
+                                            <label for="base_amount" class="form-label">Harga dasar</label>
+                                            <input type="number" class="form-control" id="base_amount" min="0" step="1">
+                                        </div>
+                                        <div>
+                                            <label for="tax_rate_display" class="form-label">PPN</label>
+                                            <input type="text" class="form-control" id="tax_rate_display" readonly>
+                                        </div>
+                                        <div class="inv-field-total">
+                                            <label for="amount" class="form-label">Total</label>
+                                            <input type="number" class="form-control" id="amount" name="amount" required>
+                                        </div>
                                     </div>
-                                    <div class="mb-3">
-                                        <label for="tax_rate_display" class="form-label">PPN</label>
-                                        <input type="text" class="form-control" id="tax_rate_display" readonly>
-                                    </div>
-                                    <div class="mb-3">
-                                        <label for="amount" class="form-label">Jumlah (Setelah PPN)</label>
-                                        <input type="number" class="form-control" id="amount" name="amount" required>
-                                    </div>
+                                    <div class="form-text mb-3" id="amountHelpText">Harga dasar otomatis dari paket. Boleh diubah; PPN tetap mengikuti paket. Multi-bulan memakai nominal ini per bulan.</div>
                                     <input type="hidden" id="base_amount_hidden" name="base_amount">
                                     <input type="hidden" id="tax_rate_hidden" name="tax_rate">
+                                    <input type="hidden" id="billing_period" name="billing_period" value="current">
+                                    <div class="mb-3" id="bulkMonthPickerWrap">
+                                        <label class="form-label">Periode Tagihan</label>
+                                        <button type="button" class="form-select inv-month-summary text-start d-flex align-items-center justify-content-between" id="bulkMonthDropdownBtn" aria-expanded="false">
+                                            <span id="bulkMonthSummary">Pilih bulan</span>
+                                            <i class="bi bi-chevron-down ms-2"></i>
+                                        </button>
+                                        <div id="bulkMonthDropdown" class="bulk-month-dropdown">
+                                            <div class="px-3 pt-2 pb-1 small text-muted">Centang 1 atau beberapa bulan</div>
+                                            <div id="bulkMonthChecklist" class="px-2 pb-2" style="max-height:260px; overflow:auto;"></div>
+                                            <div class="border-top px-2 py-2 d-flex gap-2">
+                                                <button type="button" class="btn btn-sm btn-outline-secondary flex-fill" id="bulkMonthSelectAll">Semua</button>
+                                                <button type="button" class="btn btn-sm btn-outline-secondary flex-fill" id="bulkMonthClear">Kosongkan</button>
+                                                <button type="button" class="btn btn-sm btn-primary flex-fill" id="bulkMonthDone">Selesai</button>
+                                            </div>
+                                        </div>
+                                        <div class="form-text" id="bulkPeriodHint">1 bulan = 1 tagihan · banyak bulan = banyak tagihan (satu pelanggan)</div>
+                                    </div>
+                                    <script>
+                                    (function invoiceMonthPickerBoot() {
+                                        var names = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+                                        var wrap = document.getElementById('bulkMonthPickerWrap');
+                                        var box = document.getElementById('bulkMonthChecklist');
+                                        var summary = document.getElementById('bulkMonthSummary');
+                                        var menu = document.getElementById('bulkMonthDropdown');
+                                        var btn = document.getElementById('bulkMonthDropdownBtn');
+                                        var btnAll = document.getElementById('bulkMonthSelectAll');
+                                        var btnClear = document.getElementById('bulkMonthClear');
+                                        var btnDone = document.getElementById('bulkMonthDone');
+                                        if (!wrap || !box || !menu || !btn) return;
+
+                                        function fillMonths() {
+                                            if (box.querySelector('.bulk-month-check')) return;
+                                            var now = new Date();
+                                            var html = '';
+                                            for (var i = 0; i < 12; i++) {
+                                                var d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+                                                var y = d.getFullYear();
+                                                var m = d.getMonth() + 1;
+                                                var key = y + '-' + (m < 10 ? '0' : '') + m;
+                                                var label = names[m - 1] + ' ' + y;
+                                                html += '<div class="form-check">'
+                                                    + '<label class="form-check-label" for="bulkMonth_' + key + '">' + label + '</label>'
+                                                    + '<input class="form-check-input bulk-month-check" type="checkbox" value="' + key + '" id="bulkMonth_' + key + '"' + (i === 0 ? ' checked' : '') + '>'
+                                                    + '</div>';
+                                                if (i === 0 && summary) summary.textContent = label;
+                                            }
+                                            box.innerHTML = html;
+                                        }
+
+                                        function checkedBoxes() {
+                                            return Array.prototype.slice.call(box.querySelectorAll('.bulk-month-check:checked'));
+                                        }
+
+                                        function formatNotesFromLabels(labels) {
+                                            if (!labels || !labels.length) return 'Tagihan bulanan';
+                                            if (labels.length === 1) return 'Tagihan bulanan ' + labels[0];
+                                            if (labels.length === 2) {
+                                                return 'Tagihan bulanan ' + labels[0] + ' dan ' + labels[1];
+                                            }
+                                            return 'Tagihan bulanan ' + labels.slice(0, -1).join(', ')
+                                                + ', dan ' + labels[labels.length - 1];
+                                        }
+
+                                        function syncSummary() {
+                                            var checked = checkedBoxes();
+                                            var labels = checked.map(function(c) {
+                                                var lab = document.querySelector('label[for="' + c.id + '"]');
+                                                return lab ? lab.textContent.trim() : c.value;
+                                            });
+                                            if (summary) {
+                                                if (!labels.length) summary.textContent = 'Pilih bulan';
+                                                else if (labels.length <= 2) summary.textContent = labels.join(', ');
+                                                else summary.textContent = labels.length + ' bulan dipilih';
+                                            }
+                                            var hint = document.getElementById('bulkPeriodHint');
+                                            if (hint) {
+                                                hint.textContent = labels.length
+                                                    ? ('Periode: ' + labels.join(', ') + (labels.length > 1 ? (' → ' + labels.length + ' tagihan') : ''))
+                                                    : 'Pilih minimal satu bulan';
+                                            }
+                                            // Deskripsi otomatis ikut semua bulan terpilih
+                                            var notesEl = document.getElementById('notes');
+                                            if (notesEl && labels.length) {
+                                                var notesVal = String(notesEl.value || '').trim();
+                                                var isAuto = !notesVal || /^Tagihan bulanan\b/i.test(notesVal);
+                                                if (isAuto) notesEl.value = formatNotesFromLabels(labels);
+                                            }
+                                            // sync due date day to first selected month
+                                            var due = document.getElementById('due_date');
+                                            if (due && checked[0]) {
+                                                var day = 1;
+                                                var m = String(due.value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                                                if (m) day = Math.min(Math.max(parseInt(m[3], 10) || 1, 1), 28);
+                                                var key = checked[0].value;
+                                                var last = new Date(parseInt(key.slice(0, 4), 10), parseInt(key.slice(5, 7), 10), 0).getDate();
+                                                day = Math.min(day, last);
+                                                due.value = key + '-' + (day < 10 ? '0' : '') + day;
+                                            }
+                                            if (typeof window.jQuery !== 'undefined') {
+                                                try { window.jQuery(document).trigger('invoice-month-changed'); } catch (e) {}
+                                            }
+                                        }
+
+                                        function setOpen(open) {
+                                            if (open) {
+                                                fillMonths();
+                                                menu.classList.add('is-open');
+                                                btn.setAttribute('aria-expanded', 'true');
+                                            } else {
+                                                menu.classList.remove('is-open');
+                                                btn.setAttribute('aria-expanded', 'false');
+                                            }
+                                        }
+
+                                        fillMonths();
+                                        syncSummary();
+
+                                        btn.addEventListener('click', function(e) {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setOpen(!menu.classList.contains('is-open'));
+                                        });
+                                        if (btnAll) {
+                                            btnAll.addEventListener('click', function(e) {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                Array.prototype.forEach.call(box.querySelectorAll('.bulk-month-check'), function(c) { c.checked = true; });
+                                                syncSummary();
+                                            });
+                                        }
+                                        if (btnClear) {
+                                            btnClear.addEventListener('click', function(e) {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                var all = box.querySelectorAll('.bulk-month-check');
+                                                Array.prototype.forEach.call(all, function(c, i) { c.checked = i === 0; });
+                                                syncSummary();
+                                            });
+                                        }
+                                        if (btnDone) {
+                                            btnDone.addEventListener('click', function(e) {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                setOpen(false);
+                                            });
+                                        }
+                                        box.addEventListener('change', function(e) {
+                                            var t = e.target;
+                                            if (!t || !t.classList.contains('bulk-month-check')) return;
+                                            if (!t.checked && checkedBoxes().length < 1) {
+                                                t.checked = true;
+                                                return;
+                                            }
+                                            syncSummary();
+                                        });
+                                        document.addEventListener('click', function(e) {
+                                            if (!wrap.contains(e.target)) setOpen(false);
+                                        });
+
+                                        // expose for form submit helpers
+                                        window.__invoiceMonthPicker = {
+                                            getSelected: function() {
+                                                return checkedBoxes().map(function(c) {
+                                                    var parts = c.value.split('-');
+                                                    return {
+                                                        key: c.value,
+                                                        year: parseInt(parts[0], 10),
+                                                        month: parseInt(parts[1], 10),
+                                                        label: (document.querySelector('label[for="' + c.id + '"]') || {}).textContent || c.value
+                                                    };
+                                                });
+                                            },
+                                            isOpen: function() { return menu.classList.contains('is-open'); },
+                                            setOpen: setOpen
+                                        };
+                                    })();
+                                    </script>
                                     <div class="mb-3">
                                         <label for="due_date" class="form-label">Jatuh Tempo</label>
-                                        <div class="d-flex flex-wrap gap-2 mb-2">
-                                            <button type="button" class="btn btn-sm btn-outline-primary" id="dueDateThisMonthBtn">
-                                                Bulan Ini
-                                            </button>
-                                            <button type="button" class="btn btn-sm btn-outline-success" id="dueDateNextMonthBtn">
-                                                Bulan Depan
-                                            </button>
-                                        </div>
                                         <input type="date" class="form-control" id="due_date" name="due_date" required>
-                                        <div class="form-text">Pilih <strong>Bulan Depan</strong> untuk membuat tagihan periode berikutnya secara manual.</div>
+                                        <div class="form-text">Untuk multi-bulan, hari tanggal ini dipakai di tiap bulan terpilih.</div>
                                     </div>
                                     <div class="mb-3">
                                         <label for="notes" class="form-label">Deskripsi</label>
-                                        <textarea class="form-control" id="notes" name="notes" rows="3"></textarea>
+                                        <textarea class="form-control" id="notes" name="notes" rows="2" placeholder="Opsional"></textarea>
                                     </div>
-                                    <div class="d-flex gap-2">
-                                        <button type="submit" class="btn btn-primary">
+                                    <div class="alert border mb-3" id="inlinePreviewBox">
+                                        <div class="fw-semibold mb-1"><i class="bi bi-eye"></i> Ringkasan cepat</div>
+                                        <div class="small mb-0" id="inlinePreviewText">Pilih pelanggan dan paket untuk melihat ringkasan.</div>
+                                    </div>
+                                    <div id="createInvoiceResult" class="mb-3" style="display:none;"></div>
+                                    <div class="inv-actions">
+                                        <button type="submit" class="btn btn-primary" id="createInvoiceBtn">
                                             <i class="bi bi-plus-lg"></i> Buat Tagihan
                                         </button>
                                         <button type="button" class="btn btn-outline-secondary" id="resetInvoiceForm">Reset</button>
@@ -195,12 +758,19 @@
                             </div>
                         </div>
                     </div>
-                    <div class="col-lg-5">
-                        <div class="card invoice-preview-card">
-                            <div class="card-header">
-                                <h5 class="card-title mb-0"><i class="bi bi-eye"></i> Preview Tagihan</h5>
+                    <div class="col-md-5">
+                        <div class="inv-panel invoice-preview-card inv-receipt mb-3">
+                            <div class="inv-panel-head">
+                                <span class="inv-ico"><i class="bi bi-receipt"></i></span>
+                                <div>
+                                    <h5>Preview</h5>
+                                    <p class="inv-sub">Ringkasan sebelum tagihan disimpan</p>
+                                </div>
                             </div>
-                            <div class="card-body">
+                            <div class="inv-panel-body">
+                                <p class="preview-empty-hint mb-3" id="previewHint">
+                                    Isi form di kiri — ringkasan muncul di sini secara langsung.
+                                </p>
                                 <div class="preview-row">
                                     <span class="preview-label">Tipe</span>
                                     <span class="preview-value" id="previewType">Customer (PPPoE)</span>
@@ -214,6 +784,10 @@
                                     <span class="preview-value" id="previewPackage">-</span>
                                 </div>
                                 <div class="preview-row">
+                                    <span class="preview-label">Periode</span>
+                                    <span class="preview-value" id="previewPeriod">-</span>
+                                </div>
+                                <div class="preview-row">
                                     <span class="preview-label">Harga dasar</span>
                                     <span class="preview-value" id="previewBase">-</span>
                                 </div>
@@ -222,16 +796,16 @@
                                     <span class="preview-value" id="previewTax">-</span>
                                 </div>
                                 <div class="preview-row">
-                                    <span class="preview-label">Total</span>
-                                    <span class="preview-value" id="previewAmount">-</span>
-                                </div>
-                                <div class="preview-row">
                                     <span class="preview-label">Jatuh tempo</span>
                                     <span class="preview-value" id="previewDue">-</span>
                                 </div>
                                 <div class="preview-row">
                                     <span class="preview-label">Catatan</span>
                                     <span class="preview-value" id="previewNotes">-</span>
+                                </div>
+                                <div class="inv-receipt-total">
+                                    <span>Total bayar</span>
+                                    <span class="inv-total-value" id="previewAmount">-</span>
                                 </div>
                             </div>
                         </div>
@@ -247,7 +821,6 @@
         $(document).ready(function() {
             const invoiceCustomerSearchSeq = { n: 0 };
             let invoiceCustomerTimer = null;
-
             function formatRupiah(value) {
                 const num = Number(value);
                 if (!Number.isFinite(num)) return '-';
@@ -281,17 +854,56 @@
 
             function updateInvoicePreview() {
                 const type = $('#invoice_type_select').val();
-                $('#previewType').text(type === 'member' ? 'Member (Hotspot)' : 'Customer (PPPoE)');
-                $('#previewCustomer').text(selectedCustomerLabel());
-                $('#previewPackage').text(selectedPackageLabel());
-                const base = $('#base_amount').val();
-                $('#previewBase').text(base ? formatRupiah(base) : '-');
-                $('#previewTax').text(($('#tax_rate_display').val() || '').trim() || '-');
-                const amount = $('#amount').val();
-                $('#previewAmount').text(amount ? formatRupiah(amount) : '-');
-                $('#previewDue').text(formatDue($('#due_date').val()));
+                const customerLabel = selectedCustomerLabel();
+                const packageLabel = selectedPackageLabel();
+                const base = Number($('#base_amount').val()) || 0;
+                const amount = Number($('#amount').val()) || 0;
                 const notes = ($('#notes').val() || '').trim();
+                const monthsSel = (typeof selectedBulkMonths === 'function') ? selectedBulkMonths() : [];
+                const monthCount = Math.max(1, monthsSel.length || 1);
+                const periodLabel = (typeof bulkMonthSummaryText === 'function')
+                    ? bulkMonthSummaryText()
+                    : '-';
+                const totalAll = amount * monthCount;
+                $('#previewType').text(type === 'member' ? 'Member (Hotspot)' : 'Customer (PPPoE)');
+                $('#previewCustomer').text(customerLabel);
+                $('#previewPackage').text(packageLabel);
+                $('#previewPeriod').text(periodLabel);
+                $('#previewBase').text(base
+                    ? (formatRupiah(base) + (monthCount > 1 ? (' × ' + monthCount) : ''))
+                    : '-');
+                $('#previewTax').text(($('#tax_rate_display').val() || '').trim() || '-');
+                $('#previewAmount').text(amount
+                    ? (formatRupiah(totalAll) + (monthCount > 1 ? (' (' + monthCount + ' tagihan)') : ''))
+                    : '-');
+                $('#previewDue').text(
+                    monthCount > 1
+                        ? ('Tgl ' + (String($('#due_date').val() || '').slice(-2) || '-') + ' · ' + monthCount + ' bulan')
+                        : formatDue($('#due_date').val())
+                );
                 $('#previewNotes').text(notes || '-');
+                const hasCore = (customerLabel && customerLabel !== '-') || (packageLabel && packageLabel !== '-') || !!amount;
+                $('#previewHint').toggle(!hasCore);
+                const $btn = $('#createInvoiceBtn');
+                if ($btn.length) {
+                    $btn.html(monthCount > 1
+                        ? ('<i class="bi bi-plus-lg"></i> Buat ' + monthCount + ' Tagihan')
+                        : '<i class="bi bi-plus-lg"></i> Buat Tagihan');
+                }
+                const inline = document.getElementById('inlinePreviewText');
+                if (inline) {
+                    if (!hasCore) {
+                        inline.textContent = 'Pilih pelanggan dan paket untuk melihat ringkasan.';
+                    } else {
+                        inline.textContent = [
+                            customerLabel && customerLabel !== '-' ? customerLabel : 'Pelanggan belum dipilih',
+                            packageLabel && packageLabel !== '-' ? packageLabel : 'Paket belum dipilih',
+                            periodLabel && periodLabel !== 'Pilih bulan' ? periodLabel : null,
+                            amount ? formatRupiah(totalAll) : null,
+                            $('#due_date').val() ? ('Jatuh tempo ' + formatDue($('#due_date').val())) : null
+                        ].filter(Boolean).join(' · ');
+                    }
+                }
             }
 
             function clearInvoiceCustomerSelection() {
@@ -496,101 +1108,457 @@
                 return 1;
             }
 
-            function setDueDateForPeriod(period) {
-                const offset = period === 'next' ? 1 : 0;
+            function formatInvoiceNotesFromMonths(labels) {
+                const list = (labels || []).map(function(x) { return String(x || '').trim(); }).filter(Boolean);
+                if (!list.length) return 'Tagihan bulanan';
+                if (list.length === 1) return 'Tagihan bulanan ' + list[0];
+                if (list.length === 2) return 'Tagihan bulanan ' + list[0] + ' dan ' + list[1];
+                return 'Tagihan bulanan ' + list.slice(0, -1).join(', ') + ', dan ' + list[list.length - 1];
+            }
+
+            function syncAutoInvoiceNotes() {
+                const notesVal = String($('#notes').val() || '').trim();
+                const isAutoNotes = !notesVal || /^Tagihan bulanan\b/i.test(notesVal);
+                if (!isAutoNotes) return;
+                const sel = (typeof selectedBulkMonths === 'function') ? selectedBulkMonths() : [];
+                const labels = (sel && sel.length)
+                    ? sel.map(function(s) { return s.label; })
+                    : [];
+                if (!labels.length && window.__invoiceMonthPicker && window.__invoiceMonthPicker.getSelected) {
+                    const live = window.__invoiceMonthPicker.getSelected() || [];
+                    live.forEach(function(s) { if (s && s.label) labels.push(s.label); });
+                }
+                if (labels.length) {
+                    $('#notes').val(formatInvoiceNotesFromMonths(labels));
+                }
+            }
+
+            function setDefaultDueDate() {
                 const now = new Date();
-                const year = now.getFullYear();
-                const month = now.getMonth() + offset;
                 const billingDay = resolveBillingDay();
-                const lastDay = new Date(year, month + 1, 0).getDate();
+                const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
                 const day = Math.min(billingDay, lastDay);
-                const due = new Date(year, month, day);
+                const due = new Date(now.getFullYear(), now.getMonth(), day);
                 $('#due_date').val(toLocalYmd(due));
-                const label = due.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
-                if (!$('#notes').val().trim()) {
-                    $('#notes').val('Tagihan bulanan ' + label + (period === 'next' ? ' (dibuat manual admin)' : ''));
-                } else if (period === 'next' && !$('#notes').val().includes('bulan')) {
-                    // keep existing notes
+                $('#billing_period').val('current');
+                syncAutoInvoiceNotes();
+                if (!$('#notes').val()) {
+                    const label = due.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+                    $('#notes').val('Tagihan bulanan ' + label);
                 }
                 updateInvoicePreview();
             }
 
-            setDueDateForPeriod('current');
-
-            $('#dueDateThisMonthBtn').on('click', function() {
-                setDueDateForPeriod('current');
-            });
-            $('#dueDateNextMonthBtn').on('click', function() {
-                setDueDateForPeriod('next');
-            });
+            setDefaultDueDate();
 
             $('#resetInvoiceForm').on('click', function() {
                 document.getElementById('addInvoiceForm').reset();
                 clearInvoiceCustomerSelection();
                 $('#invoice_type_select').val('customer').trigger('change');
-                setDueDateForPeriod('current');
+                setDefaultDueDate();
                 updateInvoicePreview();
             });
-        });
 
-        $('#addInvoiceForm').on('submit', function(e) {
-            e.preventDefault();
-
-            const invoiceType = $('#invoice_type_select').val();
-            if (invoiceType === 'customer' && !$('#customer_id').val()) {
-                alert('Pilih pelanggan dari hasil pencarian (ketik nama/HP/username lalu klik hasilnya).');
-                $('#customerSearchInput').focus();
-                return;
-            }
-            if (invoiceType === 'member' && !$('#member_id').val()) {
-                alert('Pilih member terlebih dahulu');
-                return;
+            // --- Periode bulan (1 pelanggan · 1/banyak bulan) ---
+            function dueDayFromInput() {
+                const raw = String($('#due_date').val() || '').trim();
+                const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                if (!m) return 1;
+                let d = parseInt(m[3], 10);
+                if (!Number.isFinite(d)) d = 1;
+                return Math.min(Math.max(d, 1), 28);
             }
 
-            const formData = new FormData(this);
-            const urlParams = new URLSearchParams();
-            for (const [key, value] of formData.entries()) {
-                urlParams.append(key, value);
+            function syncDueDateFromMonths() {
+                const sel = selectedBulkMonths();
+                const first = sel[0] || bulkMonthChoices[0];
+                if (!first) return;
+                const day = dueDayFromInput();
+                const last = new Date(first.year, first.month, 0).getDate();
+                const d = Math.min(day, last);
+                $('#due_date').val(first.key + '-' + String(d).padStart(2, '0'));
             }
 
-            const $btn = $(this).find('button[type="submit"]');
-            const originalText = $btn.html();
-            $btn.prop('disabled', true).html('<i class="bi bi-hourglass-split"></i> Memproses...');
+            const ID_MONTH_NAMES = [
+                'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+                'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+            ];
 
-            fetch('/admin/billing/invoices', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-                body: urlParams.toString()
-            })
-            .then(response => response.json())
-            .then(data => {
-                if (data.success) {
-                    showToast('success', 'Tagihan Berhasil', 'Tagihan berhasil dibuat');
-                    const inv = data.invoice || {};
-                    const invId = inv.id;
-                    document.getElementById('createdInvoiceNumber').textContent = inv.invoice_number || '-';
-                    const amount = inv.amount != null ? inv.amount : $('#amount').val();
-                    document.getElementById('createdInvoiceAmount').textContent = amount
-                        ? ('Rp ' + Math.round(Number(amount)).toLocaleString('id-ID'))
-                        : '-';
-                    const due = inv.due_date || $('#due_date').val();
-                    document.getElementById('createdInvoiceDue').textContent = due || '-';
-                    if (invId) {
-                        document.getElementById('createdInvoiceDetail').href = '/admin/billing/invoices/' + invId;
-                        document.getElementById('createdInvoicePrint').href = '/admin/billing/invoices/' + invId + '/print';
-                    }
-                    document.getElementById('createdInvoiceCard').style.display = 'block';
-                    document.getElementById('createdInvoiceCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
-                } else {
-                    showToast('error', 'Gagal Membuat Tagihan', data.message || 'Gagal membuat tagihan');
+            function buildBulkMonthChoices() {
+                // Utamakan checkbox yang sudah di-render server (nama bulan pasti ada)
+                const fromDom = [];
+                document.querySelectorAll('#bulkMonthChecklist .bulk-month-check').forEach(function(el) {
+                    const key = String(el.value || '');
+                    const m = key.match(/^(\d{4})-(\d{1,2})$/);
+                    if (!m) return;
+                    const year = parseInt(m[1], 10);
+                    const month = parseInt(m[2], 10);
+                    const labelEl = document.querySelector('label[for="' + el.id + '"]');
+                    const label = (labelEl && labelEl.textContent.trim())
+                        || ((ID_MONTH_NAMES[month - 1] || month) + ' ' + year);
+                    fromDom.push({
+                        key: key,
+                        year: year,
+                        month: month,
+                        label: label,
+                        dueYmd: key + '-01'
+                    });
+                });
+                if (fromDom.length) return fromDom;
+
+                const now = new Date();
+                const choices = [];
+                for (let i = 0; i < 12; i++) {
+                    const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+                    const year = d.getFullYear();
+                    const month = d.getMonth() + 1;
+                    const key = year + '-' + String(month).padStart(2, '0');
+                    choices.push({
+                        key: key,
+                        year: year,
+                        month: month,
+                        label: (ID_MONTH_NAMES[month - 1] || month) + ' ' + year,
+                        dueYmd: toLocalYmd(d)
+                    });
                 }
-            })
-            .catch(error => {
-                console.error('Error:', error);
-                showToast('error', 'Error', 'Terjadi kesalahan saat membuat tagihan');
-            })
-            .finally(() => {
-                $btn.prop('disabled', false).html(originalText);
+                return choices;
+            }
+
+            let bulkMonthChoices = buildBulkMonthChoices();
+            const bulkSelectedMonths = new Set();
+
+            function readCheckedMonthsFromDom() {
+                bulkSelectedMonths.clear();
+                document.querySelectorAll('#bulkMonthChecklist .bulk-month-check:checked').forEach(function(el) {
+                    if (el.value) bulkSelectedMonths.add(String(el.value));
+                });
+                if (!bulkSelectedMonths.size && bulkMonthChoices[0]) {
+                    bulkSelectedMonths.add(bulkMonthChoices[0].key);
+                    const first = document.querySelector(
+                        '#bulkMonthChecklist .bulk-month-check[value="' + bulkMonthChoices[0].key + '"]'
+                    );
+                    if (first) first.checked = true;
+                }
+            }
+
+            function selectedBulkMonths() {
+                if (window.__invoiceMonthPicker && typeof window.__invoiceMonthPicker.getSelected === 'function') {
+                    const live = window.__invoiceMonthPicker.getSelected();
+                    if (live && live.length) return live;
+                }
+                return bulkMonthChoices.filter(function(c) { return bulkSelectedMonths.has(c.key); });
+            }
+
+            function bulkMonthSummaryText() {
+                const sel = selectedBulkMonths();
+                if (!sel.length) return 'Pilih bulan';
+                if (sel.length === 1) return sel[0].label;
+                if (sel.length === 2) return sel[0].label + ', ' + sel[1].label;
+                return sel.length + ' bulan dipilih';
+            }
+
+            function syncBulkMonthSummary(opts) {
+                const options = opts || {};
+                if (!options.skipRead) readCheckedMonthsFromDom();
+                const sel = selectedBulkMonths();
+                const summaryEl = document.getElementById('bulkMonthSummary');
+                const hintEl = document.getElementById('bulkPeriodHint');
+                if (summaryEl) summaryEl.textContent = bulkMonthSummaryText();
+                if (hintEl) {
+                    hintEl.textContent = sel.length
+                        ? ('Periode: ' + sel.map(function(s) { return s.label; }).join(', ')
+                            + (sel.length > 1 ? (' → ' + sel.length + ' tagihan') : ''))
+                        : 'Pilih minimal satu bulan';
+                }
+                syncDueDateFromMonths();
+                syncAutoInvoiceNotes();
+                updateInvoicePreview();
+            }
+
+            function applyCheckedStateToDom() {
+                document.querySelectorAll('#bulkMonthChecklist .bulk-month-check').forEach(function(el) {
+                    el.checked = bulkSelectedMonths.has(String(el.value));
+                });
+            }
+
+            function selectAllMonths() {
+                document.querySelectorAll('#bulkMonthChecklist .bulk-month-check').forEach(function(c) {
+                    c.checked = true;
+                });
+                bulkMonthChoices = buildBulkMonthChoices();
+                readCheckedMonthsFromDom();
+                syncBulkMonthSummary({ skipRead: true });
+            }
+
+            function clearMonthsToFirst() {
+                const all = document.querySelectorAll('#bulkMonthChecklist .bulk-month-check');
+                all.forEach(function(c, i) { c.checked = i === 0; });
+                bulkMonthChoices = buildBulkMonthChoices();
+                readCheckedMonthsFromDom();
+                syncBulkMonthSummary({ skipRead: true });
+            }
+
+            function resetSelectedMonthsToCurrent() {
+                clearMonthsToFirst();
+                if (window.__invoiceMonthPicker && window.__invoiceMonthPicker.setOpen) {
+                    window.__invoiceMonthPicker.setOpen(false);
+                }
+            }
+
+            function setBulkMonthDropdownOpen(open) {
+                const menu = document.getElementById('bulkMonthDropdown');
+                const btn = document.getElementById('bulkMonthDropdownBtn');
+                if (!menu || !btn) return;
+                // Pastikan daftar bulan masih ada sebelum dibuka
+                if (open) {
+                    const box = document.getElementById('bulkMonthChecklist');
+                    if (box && !box.querySelector('.bulk-month-check')) {
+                        const names = ID_MONTH_NAMES;
+                        const now = new Date();
+                        let html = '';
+                        for (let i = 0; i < 12; i++) {
+                            const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+                            const y = d.getFullYear();
+                            const m = d.getMonth() + 1;
+                            const key = y + '-' + String(m).padStart(2, '0');
+                            const label = (names[m - 1] || m) + ' ' + y;
+                            html += '<div class="form-check">'
+                                + '<input class="form-check-input bulk-month-check" type="checkbox" value="' + key + '" id="bulkMonth_' + key + '"' + (i === 0 ? ' checked' : '') + '>'
+                                + '<label class="form-check-label" for="bulkMonth_' + key + '">' + label + '</label>'
+                                + '</div>';
+                        }
+                        box.innerHTML = html;
+                        bulkMonthChoices = buildBulkMonthChoices();
+                        readCheckedMonthsFromDom();
+                        syncBulkMonthSummary({ skipRead: true });
+                    }
+                    menu.classList.add('is-open');
+                    btn.setAttribute('aria-expanded', 'true');
+                } else {
+                    menu.classList.remove('is-open');
+                    btn.setAttribute('aria-expanded', 'false');
+                }
+            }
+
+            function isBulkMonthDropdownOpen() {
+                const menu = document.getElementById('bulkMonthDropdown');
+                return !!(menu && menu.classList.contains('is-open'));
+            }
+
+            bulkMonthChoices = buildBulkMonthChoices();
+            readCheckedMonthsFromDom();
+            syncBulkMonthSummary({ skipRead: true });
+
+            // UI open/Semua/Kosongkan/Selesai di-handle oleh invoiceMonthPickerBoot (inline).
+            // Di sini hanya sync Set + preview saat checkbox berubah.
+            (function bridgeMonthPickerToForm() {
+                const wrap = document.getElementById('bulkMonthPickerWrap');
+                if (!wrap) return;
+                wrap.addEventListener('change', function(e) {
+                    const t = e.target;
+                    if (!t || !t.classList || !t.classList.contains('bulk-month-check')) return;
+                    bulkMonthChoices = buildBulkMonthChoices();
+                    readCheckedMonthsFromDom();
+                    syncBulkMonthSummary({ skipRead: true });
+                });
+                $(document).on('invoice-month-changed', function() {
+                    bulkMonthChoices = buildBulkMonthChoices();
+                    readCheckedMonthsFromDom();
+                    syncBulkMonthSummary({ skipRead: true });
+                });
+            })();
+
+            $('#resetInvoiceForm').off('click').on('click', function() {
+                document.getElementById('addInvoiceForm').reset();
+                clearInvoiceCustomerSelection();
+                $('#invoice_type_select').val('customer').trigger('change');
+                resetSelectedMonthsToCurrent();
+                setDefaultDueDate();
+                $('#createInvoiceResult').hide().empty();
+                updateInvoicePreview();
+            });
+
+            function showCreatedCard(inv, amountFallback, dueFallback) {
+                const invId = inv && inv.id;
+                document.getElementById('createdInvoiceNumber').textContent = (inv && inv.invoice_number) || '-';
+                const amount = inv && inv.amount != null ? inv.amount : amountFallback;
+                document.getElementById('createdInvoiceAmount').textContent = amount
+                    ? ('Rp ' + Math.round(Number(amount)).toLocaleString('id-ID'))
+                    : '-';
+                document.getElementById('createdInvoiceDue').textContent = (inv && inv.due_date) || dueFallback || '-';
+                if (invId) {
+                    document.getElementById('createdInvoiceDetail').href = '/admin/billing/invoices/' + invId;
+                    document.getElementById('createdInvoicePrint').href = '/admin/billing/invoices/' + invId + '/print';
+                }
+                document.getElementById('createdInvoiceCard').style.display = 'block';
+                document.getElementById('createdInvoiceCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+
+            async function createSingleInvoice(formEl) {
+                const formData = new FormData(formEl);
+                const urlParams = new URLSearchParams();
+                for (const [key, value] of formData.entries()) {
+                    urlParams.append(key, value);
+                }
+                const mo = selectedBulkMonths()[0];
+                if (mo) {
+                    const now = new Date();
+                    const isCurrent = mo.year === now.getFullYear() && mo.month === (now.getMonth() + 1);
+                    urlParams.set('billing_period', isCurrent ? 'current' : 'next');
+                }
+                const res = await fetch('/admin/billing/invoices', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                    body: urlParams.toString()
+                });
+                return res.json().catch(function() { return {}; });
+            }
+
+            async function createMultiMonthInvoices() {
+                const customerId = parseInt($('#customer_id').val(), 10);
+                const months = selectedBulkMonths().map(function(m) {
+                    return { year: m.year, month: m.month, key: m.key };
+                });
+                const taxRate = parseFloat($('#tax_rate_hidden').val());
+                const ppn_mode = (Number.isFinite(taxRate) && taxRate === 0) ? 'none' : 'package';
+                const res = await fetch('/admin/billing/invoices/bulk-manual', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                    body: JSON.stringify({
+                        months: months,
+                        ppn_mode: ppn_mode,
+                        due_mode: 'fixed',
+                        due_day: dueDayFromInput(),
+                        customer_ids: [customerId]
+                    })
+                });
+                return res.json().catch(function() { return {}; });
+            }
+
+            $('#addInvoiceForm').on('submit', async function(e) {
+                e.preventDefault();
+
+                const invoiceType = $('#invoice_type_select').val();
+                if (invoiceType === 'customer' && !$('#customer_id').val()) {
+                    showToast('error', 'Pelanggan', 'Pilih satu pelanggan dari hasil pencarian.');
+                    $('#customerSearchInput').focus();
+                    return;
+                }
+                if (invoiceType === 'member' && !$('#member_id').val()) {
+                    showToast('error', 'Member', 'Pilih member terlebih dahulu');
+                    return;
+                }
+
+                const months = selectedBulkMonths();
+                if (!months.length) {
+                    showToast('error', 'Periode', 'Centang minimal satu bulan.');
+                    return;
+                }
+                if (!$('#due_date').val()) {
+                    showToast('error', 'Jatuh tempo', 'Isi tanggal jatuh tempo.');
+                    return;
+                }
+                if (months.length > 1 && invoiceType === 'member') {
+                    showToast('warning', 'Periode', 'Multi-bulan hanya untuk Customer (PPPoE). Pilih 1 bulan untuk member.');
+                    return;
+                }
+
+                const $btn = $(this).find('button[type="submit"]');
+                $btn.prop('disabled', true).html('<i class="bi bi-hourglass-split"></i> Memproses...');
+                $('#createInvoiceResult').hide().empty();
+
+                try {
+                    if (months.length === 1) {
+                        const data = await createSingleInvoice(this);
+                        if (data.success) {
+                            showToast('success', 'Tagihan Berhasil', 'Tagihan berhasil dibuat');
+                            showCreatedCard(data.invoice || {}, $('#amount').val(), $('#due_date').val());
+                        } else {
+                            showToast('error', 'Gagal Membuat Tagihan', data.message || 'Gagal membuat tagihan');
+                        }
+                    } else {
+                        const data = await createMultiMonthInvoices();
+                        if (!data.success) {
+                            showToast('error', 'Gagal', data.message || 'Gagal membuat tagihan multi-bulan');
+                            return;
+                        }
+                        const created = Array.isArray(data.created) ? data.created : [];
+                        const skipped = Array.isArray(data.skipped) ? data.skipped : [];
+                        const failed = Array.isArray(data.failed) ? data.failed : [];
+                        const skipReasons = skipped.map(function(s) {
+                            return (s.reason || ('Sudah ada tagihan ' + (s.period || ''))).trim();
+                        }).filter(Boolean);
+                        const failReasons = failed.map(function(f) {
+                            return ((f.name ? f.name + ': ' : '') + (f.reason || 'gagal')).trim();
+                        }).filter(Boolean);
+                        let toastMsg = 'Dibuat: ' + created.length
+                            + ' · Dilewati: ' + skipped.length
+                            + ' · Gagal: ' + failed.length;
+                        if (!created.length && skipped.length && !failed.length) {
+                            toastMsg = 'Tidak ada tagihan baru. '
+                                + skipped.length + ' periode dilewati karena sudah ada tagihan'
+                                + (skipReasons[0] ? (' (' + skipReasons[0] + ')') : '')
+                                + '. Pilih bulan lain atau pelanggan lain.';
+                        } else if (skipReasons.length) {
+                            toastMsg += ' — ' + skipReasons.slice(0, 2).join('; ');
+                        }
+                        showToast(
+                            created.length ? 'success' : (failed.length ? 'error' : 'warning'),
+                            created.length ? 'Tagihan dibuat' : 'Tidak ada yang dibuat',
+                            toastMsg
+                        );
+                        if (created.length) {
+                            const first = created[0] || {};
+                            const totalAmt = created.reduce(function(sum, r) {
+                                return sum + (Number(r.amount) || 0);
+                            }, 0);
+                            showCreatedCard(
+                                {
+                                    id: first.invoice_id || first.id,
+                                    invoice_number: created.length > 1
+                                        ? (created.length + ' tagihan')
+                                        : (first.invoice_number || '-'),
+                                    amount: totalAmt || null,
+                                    due_date: first.due_date || $('#due_date').val()
+                                },
+                                totalAmt || $('#amount').val(),
+                                $('#due_date').val()
+                            );
+                        }
+                        let html = '<div class="alert ' + (created.length ? 'alert-success' : 'alert-warning') + ' border small mb-0">';
+                        html += '<div class="fw-semibold mb-1">Hasil buat tagihan</div>';
+                        html += '<div>Dibuat: <strong>' + created.length + '</strong>';
+                        html += ' · Dilewati: <strong>' + skipped.length + '</strong>';
+                        if (failed.length) html += ' · Gagal: <strong>' + failed.length + '</strong>';
+                        html += '</div>';
+                        if (skipped.length) {
+                            html += '<ul class="mb-0 mt-2 ps-3">';
+                            skipped.slice(0, 8).forEach(function(s) {
+                                html += '<li>'
+                                    + (s.name ? ('<strong>' + s.name + '</strong> · ') : '')
+                                    + (s.reason || ('Sudah ada untuk ' + (s.period || 'periode ini')))
+                                    + (s.invoice_number ? (' <span class="text-muted">(' + s.invoice_number + ')</span>') : '')
+                                    + '</li>';
+                            });
+                            if (skipped.length > 8) html += '<li>… +' + (skipped.length - 8) + ' lainnya</li>';
+                            html += '</ul>';
+                            html += '<div class="form-text mt-2">“Dilewati” = bulan itu sudah punya tagihan, sistem tidak membuat dobel.</div>';
+                        }
+                        if (failReasons.length) {
+                            html += '<ul class="mb-0 mt-2 ps-3 text-danger">';
+                            failReasons.slice(0, 5).forEach(function(r) { html += '<li>' + r + '</li>'; });
+                            html += '</ul>';
+                        }
+                        html += '</div>';
+                        $('#createInvoiceResult').html(html).show();
+                    }
+                } catch (err) {
+                    console.error(err);
+                    showToast('error', 'Error', 'Terjadi kesalahan saat membuat tagihan');
+                } finally {
+                    $btn.prop('disabled', false);
+                    updateInvoicePreview();
+                }
             });
         });
 
@@ -600,18 +1568,26 @@
 
         function showToast(type, title, message, duration = 5000) {
             const toastId = 'toast-' + Date.now();
-            const iconClass = type === 'success' ? 'bi-check-circle' : type === 'error' ? 'bi-x-circle' : 'bi-info-circle';
-            const bgClass = type === 'success' ? 'bg-success' : type === 'error' ? 'bg-danger' : 'bg-primary';
+            const iconClass = type === 'success' ? 'bi-check-circle'
+                : type === 'error' ? 'bi-x-circle'
+                : type === 'warning' ? 'bi-exclamation-triangle'
+                : 'bi-info-circle';
+            const bgClass = type === 'success' ? 'bg-success'
+                : type === 'error' ? 'bg-danger'
+                : type === 'warning' ? 'bg-warning'
+                : 'bg-primary';
+            const textClass = type === 'warning' ? 'text-dark' : 'text-white';
+            const closeClass = type === 'warning' ? 'btn-close' : 'btn-close btn-close-white';
 
             const toastHtml = `
-                <div id="${toastId}" class="toast align-items-center text-white ${bgClass} border-0" role="alert" aria-live="assertive" aria-atomic="true">
+                <div id="${toastId}" class="toast align-items-center ${textClass} ${bgClass} border-0" role="alert" aria-live="assertive" aria-atomic="true">
                     <div class="d-flex">
                         <div class="toast-body">
                             <i class="bi ${iconClass} me-2"></i>
                             <strong>${title}</strong><br>
-                            <small>${message}</small>
+                            <span class="toast-msg d-inline-block mt-1" style="font-size:0.875rem;line-height:1.35;">${message}</span>
                         </div>
-                        <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
+                        <button type="button" class="${closeClass} me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
                     </div>
                 </div>
             `;

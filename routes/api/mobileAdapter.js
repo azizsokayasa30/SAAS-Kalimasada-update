@@ -404,23 +404,22 @@ function attachAreaNamesFromMaster(customers, cb, tenantId = null) {
 }
 
 function collectorCustomerIsIsolir(c) {
-    return String(c.status || '')
-        .toLowerCase()
-        .trim() === 'suspended';
+    const { classifyBucket } = require('../../config/customerStatus');
+    return classifyBucket(c && c.status) === 'isolir';
 }
 
 function collectorCustomerIsInactive(c) {
-    return String(c.status || '')
-        .toLowerCase()
-        .trim() === 'inactive';
+    const { classifyBucket } = require('../../config/customerStatus');
+    return classifyBucket(c && c.status) === 'inactive';
 }
 
 /**
  * Belum bayar (kolektor): punya tagihan unpaid/overdue di periode.
- * Exclude: nonaktif, pelanggan baru (belum pernah/punya no_invoice).
+ * Exclude: isolir, nonaktif, pelanggan baru — tidak ditagih lagi via notif/daftar.
  */
 function matchesAdminBelumLunasFromPaymentStatus(c) {
     if (collectorCustomerIsInactive(c)) return false;
+    if (collectorCustomerIsIsolir(c)) return false;
     if (matchesCollectorPelangganBaru(c)) return false;
     const ps = c.payment_status || '';
     return ps === 'unpaid' || ps === 'overdue';
@@ -6883,6 +6882,25 @@ router.post('/odps/:odpId/assign', verifyToken, requireTechnician, (req, res) =>
 });
 
 // --- Kolektor (Field Collector app) — notifikasi in-app ---
+// NEW_INVOICE untuk pelanggan Isolir/Nonaktif disembunyikan (tidak untuk ditagih).
+const COLLECTOR_NOTIF_TAGIH_VISIBLE = `
+    NOT (
+      UPPER(COALESCE(n.kind, '')) = 'NEW_INVOICE'
+      AND EXISTS (
+        SELECT 1
+        FROM invoices i
+        JOIN customers c ON c.id = i.customer_id
+        WHERE n.ref_id = ('INV-' || CAST(i.id AS TEXT))
+          AND (
+            LOWER(TRIM(COALESCE(c.status, ''))) IN (
+              'suspended', 'suspend', 'isolir', 'isolated', 'inactive', 'nonaktif'
+            )
+            OR LOWER(TRIM(COALESCE(c.status, ''))) LIKE '%isolir%'
+          )
+      )
+    )
+`;
+
 router.get('/collector/notifications', verifyToken, requireCollector, (req, res) => {
     const collectorId = parseCollectorId(req);
     if (!Number.isFinite(collectorId)) {
@@ -6890,8 +6908,10 @@ router.get('/collector/notifications', verifyToken, requireCollector, (req, res)
     }
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
     db.get(
-        `SELECT COUNT(*) AS c FROM collector_field_notifications
-         WHERE collector_id = ? AND read_at IS NULL`,
+        `SELECT COUNT(*) AS c
+         FROM collector_field_notifications n
+         WHERE n.collector_id = ? AND n.read_at IS NULL
+           AND (${COLLECTOR_NOTIF_TAGIH_VISIBLE})`,
         [collectorId],
         (e1, countRow) => {
             if (e1) {
@@ -6900,10 +6920,11 @@ router.get('/collector/notifications', verifyToken, requireCollector, (req, res)
             }
             const unread_count = countRow ? countRow.c : 0;
             db.all(
-                `SELECT id, collector_id, kind, ref_id, title, body, read_at, created_at
-                 FROM collector_field_notifications
-                 WHERE collector_id = ?
-                 ORDER BY datetime(created_at) DESC
+                `SELECT n.id, n.collector_id, n.kind, n.ref_id, n.title, n.body, n.read_at, n.created_at
+                 FROM collector_field_notifications n
+                 WHERE n.collector_id = ?
+                   AND (${COLLECTOR_NOTIF_TAGIH_VISIBLE})
+                 ORDER BY datetime(n.created_at) DESC
                  LIMIT ?`,
                 [collectorId, limit],
                 (e2, rows) => {
@@ -7632,9 +7653,8 @@ router.post('/collector/customer-ensure-month-invoice/:customerId', verifyToken,
         if (!allowed.has(customerId)) {
             return res.status(403).json({ success: false, message: 'Pelanggan tidak ada di wilayah Anda' });
         }
-        const result = await billingManager.ensureSingleMonthInvoice(customerId, year, month, {
-            allowNonActive: true
-        });
+        // Isolir/nonaktif tidak boleh dapat tagihan baru.
+        const result = await billingManager.ensureSingleMonthInvoice(customerId, year, month);
         const inv = result.invoice || {};
         res.json({
             success: true,
@@ -7673,7 +7693,8 @@ router.post('/collector/customer-ensure-prepaid-invoices/:customerId', verifyTok
         if (!allowed.has(customerId)) {
             return res.status(403).json({ success: false, message: 'Pelanggan tidak ada di wilayah Anda' });
         }
-        const opts = { allowNonActive: true };
+        // Isolir/nonaktif tidak boleh dapat tagihan baru.
+        const opts = {};
         if (Number.isFinite(startYear)) opts.startYear = startYear;
         if (Number.isFinite(startMonth) && startMonth >= 1 && startMonth <= 12) {
             opts.startMonth = startMonth;

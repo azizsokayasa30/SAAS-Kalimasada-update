@@ -48,6 +48,21 @@ android {
         versionName = flutter.versionName
     }
 
+    // Dua APK bisa terpasang bersamaan di HP: lokal + production.
+    flavorDimensions += "env"
+    productFlavors {
+        create("local") {
+            dimension = "env"
+            applicationIdSuffix = ".local"
+            resValue("string", "app_name", "Kalimasada Lokal")
+        }
+        create("production") {
+            dimension = "env"
+            applicationIdSuffix = ".prod"
+            // Nama app dari res/values/strings.xml (bisa diubah panel management)
+        }
+    }
+
     buildTypes {
         release {
             signingConfig = if (keystorePropertiesFile.exists()) {

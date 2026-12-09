@@ -20,11 +20,25 @@ import 'services/server_settings.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('id_ID');
-  try {
-    await dotenv.load(fileName: ".env");
-    print('Loaded API_URL: ${dotenv.env['API_URL']}');
-  } catch (e) {
-    print('dotenv load skipped: $e');
+  // Flavor Android: local | production (lihat --flavor + --dart-define=APP_FLAVOR=...)
+  const flavor = String.fromEnvironment('APP_FLAVOR', defaultValue: 'production');
+  final envCandidates = <String>[
+    if (flavor.isNotEmpty) '.env.$flavor',
+    '.env',
+  ];
+  var envLoaded = false;
+  for (final fileName in envCandidates) {
+    try {
+      await dotenv.load(fileName: fileName);
+      envLoaded = true;
+      print('Loaded $fileName API_URL: ${dotenv.env['API_URL']} (flavor=$flavor)');
+      break;
+    } catch (e) {
+      print('dotenv $fileName skipped: $e');
+    }
+  }
+  if (!envLoaded) {
+    print('dotenv: tidak ada file env yang berhasil dimuat');
   }
   await ApiOriginCache.initialize();
   var cachedOrigin = ApiOriginCache.memory;

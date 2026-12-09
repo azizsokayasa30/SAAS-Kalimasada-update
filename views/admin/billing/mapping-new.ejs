@@ -1000,7 +1000,7 @@
             margin: 0;
             width: 100%;
             cursor: pointer;
-            color: #e9f0ff;
+            color: #e9f0ff !important;
             font-size: 0.92rem;
             font-weight: 560;
         }
@@ -1662,13 +1662,31 @@
 
         .control-panel.map-side-panel,
         .stats-panel.map-side-panel {
-            color: #e9f0ff;
+            color: #e9f0ff !important;
         }
 
+        /* Override theme-system/theme-patch (.form-check-label / light label !important)
+           supaya teks Layer Controls tetap terbaca di panel gelap. */
+        html[data-theme='light'] .control-panel.map-side-panel label,
+        html[data-theme='light'] .control-panel.map-side-panel .form-check-label,
+        html[data-theme='light'] .stats-panel.map-side-panel label,
+        html[data-theme='light'] .stats-panel.map-side-panel .stats-label,
+        html[data-theme='light'] .stats-panel.map-side-panel .legend-item,
+        html[data-theme='dark'] .control-panel.map-side-panel label,
+        html[data-theme='dark'] .control-panel.map-side-panel .form-check-label,
+        html:not([data-theme]) .control-panel.map-side-panel label,
+        html:not([data-theme]) .control-panel.map-side-panel .form-check-label,
         .control-panel.map-side-panel .form-check-label,
+        .control-panel.map-side-panel .panel-subtitle,
         .stats-panel.map-side-panel .stats-label,
-        .stats-panel.map-side-panel .legend-item {
-            color: inherit;
+        .stats-panel.map-side-panel .legend-item,
+        .stats-panel.map-side-panel .panel-subtitle {
+            color: #e9f0ff !important;
+        }
+
+        .control-panel.map-side-panel .panel-subtitle,
+        .stats-panel.map-side-panel .panel-subtitle {
+            color: #93a7c9 !important;
         }
 
         .modal-content,

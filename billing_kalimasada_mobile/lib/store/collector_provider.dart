@@ -496,16 +496,33 @@ class CollectorProvider extends ChangeNotifier {
       final r = await ApiClient.get(
         '/api/mobile-adapter/collector/customer-billing-calendar/$customerId?end_year=$endYear',
       );
+      if (r.statusCode != 200 || r.bodyBytes.isEmpty) {
+        if (kDebugMode) {
+          debugPrint(
+            'collector/customer-billing-calendar HTTP ${r.statusCode} '
+            'bytes=${r.bodyBytes.length}',
+          );
+        }
+        return null;
+      }
       final body = ApiClient.decodeJsonObject(
         r,
         debugLabel: 'collector/customer-billing-calendar',
       );
-      if (r.statusCode == 200 &&
-          body['success'] == true &&
-          body['data'] is Map) {
+      if (ApiClient.jsonSuccess(body['success']) && body['data'] is Map) {
         return Map<String, dynamic>.from(body['data'] as Map);
       }
-    } catch (_) {}
+      if (kDebugMode) {
+        debugPrint(
+          'collector/customer-billing-calendar bad payload: '
+          'success=${body['success']} keys=${body.keys.toList()}',
+        );
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('collector/customer-billing-calendar error: $e');
+      }
+    }
     return null;
   }
 

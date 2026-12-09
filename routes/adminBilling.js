@@ -2805,6 +2805,8 @@ router.get('/customers/list', async (req, res) => {
             address: c.address || '',
             package_id: c.package_id || null,
             package_name: c.package_name || '',
+            package_price: c.package_price != null ? Number(c.package_price) : null,
+            package_tax_rate: c.package_tax_rate != null ? Number(c.package_tax_rate) : null,
             status: c.status || '',
             email: c.email || '',
             billing_day: c.billing_day != null ? Number(c.billing_day) : null
@@ -10369,6 +10371,24 @@ router.post('/invoices', async (req, res) => {
             invoiceData.tenant_id = Number(currentTenantId);
         }
 
+        // Periode tagihan (bulan ini / bulan depan) — set created_at agar masuk rekapan bulan target
+        const periodRaw = String(req.body.billing_period || req.body.period || '').toLowerCase().trim();
+        if (
+            periodRaw === 'next' ||
+            periodRaw === 'next_month' ||
+            periodRaw === 'bulan_depan' ||
+            periodRaw === 'current' ||
+            periodRaw === 'bulan_ini'
+        ) {
+            const isNext =
+                periodRaw === 'next' || periodRaw === 'next_month' || periodRaw === 'bulan_depan';
+            const now = new Date();
+            const target = new Date(now.getFullYear(), now.getMonth() + (isNext ? 1 : 0), 1);
+            const y = target.getFullYear();
+            const mm = String(target.getMonth() + 1).padStart(2, '0');
+            invoiceData.created_at = `${y}-${mm}-01 12:00:00`;
+        }
+
         const newInvoice = await billingManager.createInvoice(invoiceData);
         logger.info(`Invoice created: ${newInvoice.invoice_number} for ${isMemberInvoice ? 'member' : 'customer'}`);
 
@@ -10406,6 +10426,316 @@ router.post('/invoices', async (req, res) => {
             success: false,
             message: 'Error creating invoice',
             error: error.message
+        });
+    }
+});
+
+/**
+ * Buat tagihan manual untuk banyak pelanggan sekaligus (periode bulan ini / bulan depan).
+ * Body JSON: { period: 'current'|'next', customer_ids: number[] }
+ */
+router.post('/invoices/bulk-manual', async (req, res) => {
+    try {
+        const { hasTenantContext, getTenantId } = require('../config/platform/tenantContext');
+        const currentTenantId = req.tenantId
+            ?? (req.tenant && req.tenant.id)
+            ?? (hasTenantContext() ? getTenantId() : null);
+
+        const now = new Date();
+        const monthLabelOf = (y, m) =>
+            new Date(y, m - 1, 1).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+
+        /** Normalisasi daftar bulan: body.months / periods, atau legacy period current|next. */
+        const normalizeMonths = () => {
+            const out = [];
+            const seen = new Set();
+            const pushYm = (y, m) => {
+                const year = parseInt(y, 10);
+                const month = parseInt(m, 10);
+                if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) return;
+                const key = `${year}-${String(month).padStart(2, '0')}`;
+                if (seen.has(key)) return;
+                seen.add(key);
+                out.push({
+                    year,
+                    month,
+                    key,
+                    label: monthLabelOf(year, month),
+                    ym: key,
+                    createdAt: `${key}-01 12:00:00`
+                });
+            };
+
+            let raw = req.body.months || req.body.periods || req.body.billing_months || [];
+            if (typeof raw === 'string') {
+                try {
+                    const parsed = JSON.parse(raw);
+                    raw = parsed;
+                } catch (_) {
+                    raw = raw.split(/[\s,;]+/).filter(Boolean);
+                }
+            }
+            if (!Array.isArray(raw)) raw = [];
+
+            for (const item of raw) {
+                if (item == null) continue;
+                if (typeof item === 'string') {
+                    const m = item.trim().match(/^(\d{4})-(\d{1,2})$/);
+                    if (m) pushYm(m[1], m[2]);
+                    continue;
+                }
+                if (typeof item === 'object') {
+                    if (item.year != null && item.month != null) {
+                        pushYm(item.year, item.month);
+                    } else if (item.ym || item.key) {
+                        const m = String(item.ym || item.key).trim().match(/^(\d{4})-(\d{1,2})$/);
+                        if (m) pushYm(m[1], m[2]);
+                    }
+                }
+            }
+
+            // Legacy: period = current | next
+            if (!out.length) {
+                const periodRaw = String(req.body.period || req.body.billing_period || 'current').toLowerCase().trim();
+                const isNext =
+                    periodRaw === 'next'
+                    || periodRaw === 'next_month'
+                    || periodRaw === 'bulan_depan'
+                    || periodRaw === '1';
+                const target = new Date(now.getFullYear(), now.getMonth() + (isNext ? 1 : 0), 1);
+                pushYm(target.getFullYear(), target.getMonth() + 1);
+            }
+
+            out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+            return out.slice(0, 12);
+        };
+
+        const months = normalizeMonths();
+        if (!months.length) {
+            return res.status(400).json({
+                success: false,
+                message: 'Pilih minimal satu bulan'
+            });
+        }
+
+        // PPN: 'package' / default = ikut tax_rate paket; 'none' / false = tanpa PPN (0%)
+        const ppnRaw = String(
+            req.body.ppn_mode != null ? req.body.ppn_mode
+                : (req.body.apply_ppn != null ? req.body.apply_ppn : 'package')
+        ).toLowerCase().trim();
+        const applyPpn = !(
+            ppnRaw === 'none'
+            || ppnRaw === '0'
+            || ppnRaw === 'false'
+            || ppnRaw === 'no'
+            || ppnRaw === 'tanpa'
+            || ppnRaw === 'tanpa_ppn'
+            || ppnRaw === 'off'
+        );
+
+        // Jatuh tempo: 'customer' = billing_day pelanggan; 'fixed' = tanggal tetap (1–28) per bulan periode
+        const dueModeRaw = String(
+            req.body.due_mode != null ? req.body.due_mode
+                : (req.body.due_day_mode != null ? req.body.due_day_mode : 'customer')
+        ).toLowerCase().trim();
+        const dueFixedMode = (
+            dueModeRaw === 'fixed'
+            || dueModeRaw === 'custom'
+            || dueModeRaw === 'manual'
+            || dueModeRaw === 'tanggal'
+            || dueModeRaw === 'day'
+        );
+        let fixedDueDay = parseInt(req.body.due_day != null ? req.body.due_day : req.body.billing_day, 10);
+        if (!Number.isFinite(fixedDueDay)) fixedDueDay = 1;
+        fixedDueDay = Math.min(Math.max(fixedDueDay, 1), 28);
+
+        let ids = req.body.customer_ids || req.body.customerIds || [];        if (typeof ids === 'string') {
+            ids = ids.split(/[\s,;]+/).filter(Boolean);
+        }
+        if (!Array.isArray(ids)) ids = [];
+        ids = [...new Set(ids.map((x) => parseInt(x, 10)).filter((n) => Number.isFinite(n) && n > 0))];
+
+        if (!ids.length) {
+            return res.status(400).json({
+                success: false,
+                message: 'Pilih minimal satu pelanggan'
+            });
+        }
+        if (ids.length > 200) {
+            return res.status(400).json({
+                success: false,
+                message: 'Maksimal 200 pelanggan per sekali buat'
+            });
+        }
+        if (ids.length * months.length > 500) {
+            return res.status(400).json({
+                success: false,
+                message: 'Terlalu banyak kombinasi (maks 500 tagihan). Kurangi pelanggan atau bulan.'
+            });
+        }
+
+        const monthLabels = months.map((m) => m.label).join(', ');
+        const results = {
+            created: [],
+            skipped: [],
+            failed: [],
+            months: months.map((m) => ({ year: m.year, month: m.month, label: m.label, key: m.key })),
+            month_label: monthLabels,
+            ppn_mode: applyPpn ? 'package' : 'none',
+            due_mode: dueFixedMode ? 'fixed' : 'customer',
+            due_day: dueFixedMode ? fixedDueDay : null
+        };
+
+        // Cache "sudah punya invoice" per bulan
+        const alreadyByMonth = new Map();
+        for (const mo of months) {
+            alreadyByMonth.set(
+                mo.key,
+                await billingManager.getDistinctCustomerIdsWithInvoicesInCalendarMonth(mo.year, mo.month)
+            );
+        }
+
+        for (const cid of ids) {
+            let customer;
+            try {
+                customer = await billingManager.getCustomerById(cid);
+            } catch (e) {
+                results.failed.push({ customer_id: cid, reason: (e && e.message) || String(e) });
+                continue;
+            }
+            if (!customer) {
+                results.failed.push({ customer_id: cid, reason: 'Pelanggan tidak ditemukan' });
+                continue;
+            }
+            if (currentTenantId != null && Number(customer.tenant_id) !== Number(currentTenantId)) {
+                results.failed.push({
+                    customer_id: cid,
+                    name: customer.name,
+                    reason: 'Bukan pelanggan tenant ini'
+                });
+                continue;
+            }
+            if (!customer.package_id) {
+                results.failed.push({
+                    customer_id: cid,
+                    name: customer.name,
+                    reason: 'Belum punya paket'
+                });
+                continue;
+            }
+
+            let packageData;
+            try {
+                packageData = await billingManager.getPackageById(customer.package_id);
+            } catch (e) {
+                results.failed.push({
+                    customer_id: cid,
+                    name: customer.name,
+                    reason: (e && e.message) || String(e)
+                });
+                continue;
+            }
+            if (!packageData || !billingManager.isBillablePackage(packageData)) {
+                results.failed.push({
+                    customer_id: cid,
+                    name: customer.name,
+                    reason: 'Paket tidak bisa ditagih / gratis'
+                });
+                continue;
+            }
+
+            const basePrice = Number(packageData.price) || 0;
+            const taxRate = applyPpn ? billingManager.resolvePackageTaxRate(packageData) : 0;
+            const amountWithTax = billingManager.calculatePriceWithTax(basePrice, taxRate);
+            const customerBillingDay = (() => {
+                const v = parseInt(customer.billing_day, 10);
+                if (Number.isFinite(v)) return Math.min(Math.max(v, 1), 28);
+                return 1;
+            })();
+            const ppnNote = applyPpn ? '' : ' · tanpa PPN';
+
+            for (const mo of months) {
+                const already = alreadyByMonth.get(mo.key);
+                if (already && already.has(cid)) {
+                    let existingNo = null;
+                    try {
+                        const existing = await billingManager.getMonthlyInvoiceForCustomerMonth(
+                            cid,
+                            mo.year,
+                            mo.month
+                        );
+                        existingNo = existing && existing.invoice_number ? existing.invoice_number : null;
+                    } catch (_) { /* ignore */ }
+                    results.skipped.push({
+                        customer_id: cid,
+                        name: customer.name,
+                        period: mo.key,
+                        reason: `Sudah ada tagihan ${mo.label}`,
+                        invoice_number: existingNo
+                    });
+                    continue;
+                }
+
+                try {
+                    const lastDay = new Date(mo.year, mo.month, 0).getDate();
+                    const daySource = dueFixedMode ? fixedDueDay : customerBillingDay;
+                    const day = Math.min(daySource, lastDay);
+                    const dueDate = `${mo.ym}-${String(day).padStart(2, '0')}`;
+
+                    const periodNotes = months.length > 1
+                        ? (`Tagihan bulanan ${monthLabels} · periode ${mo.label}`)
+                        : (`Tagihan bulanan ${mo.label}`);
+                    const inv = await billingManager.createInvoice({
+                        customer_id: cid,
+                        package_id: customer.package_id,
+                        amount: amountWithTax,
+                        base_amount: basePrice,
+                        tax_rate: taxRate,
+                        due_date: dueDate,
+                        created_at: mo.createdAt,
+                        notes: `${periodNotes} (dibuat manual admin)${ppnNote}`,
+                        invoice_type: 'monthly',
+                        package_name: packageData.name,
+                        tenant_id: customer.tenant_id,
+                        skip_new_invoice_notify: true
+                    });
+                    if (already) already.add(cid);
+                    results.created.push({
+                        customer_id: cid,
+                        name: customer.name,
+                        period: mo.key,
+                        invoice_id: inv.id,
+                        invoice_number: inv.invoice_number,
+                        amount: amountWithTax,
+                        tax_rate: taxRate,
+                        due_date: dueDate
+                    });
+                } catch (e) {
+                    results.failed.push({
+                        customer_id: cid,
+                        name: customer.name,
+                        period: mo.key,
+                        reason: (e && e.message) || String(e)
+                    });
+                }
+            }
+        }
+
+        res.json({
+            success: true,
+            message: `Selesai: ${results.created.length} dibuat, ${results.skipped.length} dilewati, ${results.failed.length} gagal (${monthLabels})`,
+            ...results,
+            counts: {
+                created: results.created.length,
+                skipped: results.skipped.length,
+                failed: results.failed.length
+            }
+        });
+    } catch (error) {
+        logger.error('Error bulk-manual invoices:', error);
+        res.status(500).json({
+            success: false,
+            message: error.message || 'Gagal membuat tagihan massal'
         });
     }
 });

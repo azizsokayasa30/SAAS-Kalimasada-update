@@ -32,27 +32,50 @@ Periksa lingkungan:
 flutter doctor -v
 ```
 
-## Build APK (release)
+## Dua APK debug (lokal + production)
+
+Ada **2 flavor** supaya bisa dipasang bersamaan di HP:
+
+| Flavor | Nama di HP | Package | API |
+|--------|------------|---------|-----|
+| `local` | Kalimasada Lokal | `…billing_kalimasada_mobile.local` | `.env.local` → `http://127.0.0.1:4555` |
+| `production` | Kalimasada Prod (strings.xml) | `…billing_kalimasada_mobile.prod` | `.env.production` → `https://mobile.kalimasada-app.com` |
+
+Build keduanya sekaligus (PowerShell):
+
+```powershell
+cd billing_kalimasada_mobile
+.\build-debug-apks.ps1
+```
+
+Hasil di `dist/`:
+
+- `kalimasada-local-debug.apk`
+- `kalimasada-prod-debug.apk`
+
+Untuk APK lokal di HP fisik: jalankan backend di PC lalu `adb reverse tcp:4555 tcp:4555`.
+
+## Build APK (release / production)
 
 Dari folder `billing_kalimasada_mobile/`:
 
 ```bash
 cd billing_kalimasada_mobile
 flutter pub get
-flutter build apk --release
+flutter build apk --release --flavor production --dart-define=APP_FLAVOR=production
 ```
 
 Hasil utama:
 
-- `build/app/outputs/flutter-apk/app-release.apk` — APK universal (.arm + .x86_64 dalam satu artefak besar).
+- `build/app/outputs/flutter-apk/app-production-release.apk` — APK universal (.arm + .x86_64 dalam satu artefak besar).
 
 Ukuran lebih kecil (per ABI):
 
 ```bash
-flutter build apk --release --split-per-abi
+flutter build apk --release --flavor production --dart-define=APP_FLAVOR=production --split-per-abi
 ```
 
-Output di folder yang sama: `app-armeabi-v8a-release.apk`, `app-arm64-v8a-release.apk`, dll.
+Output di folder yang sama: `app-production-armeabi-v7a-release.apk`, dll.
 
 ## Build App Bundle (untuk Play Store)
 

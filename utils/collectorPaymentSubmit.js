@@ -163,11 +163,11 @@ async function submitCollectorPayment(opts) {
         billMonth <= 12
     ) {
         try {
+            // Isolir/nonaktif tidak boleh dapat tagihan baru.
             const ensured = await billingManager.ensureSingleMonthInvoice(
                 customer_id,
                 billYear,
-                billMonth,
-                { allowNonActive: true }
+                billMonth
             );
             const invId = ensured && ensured.invoice ? parseInt(ensured.invoice.id, 10) : 0;
             if (Number.isFinite(invId) && invId > 0) {
@@ -187,7 +187,8 @@ async function submitCollectorPayment(opts) {
     // Bayar di muka: buat/ambil N invoice mulai bulan dipilih (atau bulan berjalan).
     if (prepaidMonths >= 1) {
         try {
-            const prepaidOpts = { allowNonActive: true };
+            // Isolir/nonaktif tidak boleh dapat tagihan baru.
+            const prepaidOpts = {};
             if (
                 Number.isFinite(billYear) &&
                 Number.isFinite(billMonth) &&
