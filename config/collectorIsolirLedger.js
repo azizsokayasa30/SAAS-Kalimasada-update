@@ -2,9 +2,9 @@
  * Ledger isolir kolektor:
  * - Angka Isolir menu utama = HANYA bulan kalender yang sedang dilihat.
  *   Contoh: 15 Isolir di Januari → 1 Februari Isolir menu = 0 (bulan baru).
- * - Jarak Isolir → Nonaktif = 2 bulan kalender. Contoh: isolir Januari
- *   masuk Nonaktif mulai Maret (status → inactive). Februari: tidak di Isolir
- *   menu, belum di Nonaktif; rekap Januari tetap ada di histori.
+ * - Jarak Isolir → Nonaktif = 2 bulan kalender. Jika dalam 2 bulan pelanggan
+ *   BELUM aktif lagi (masih Isolir/suspended), otomatis jadi Nonaktif.
+ *   Contoh: isolir Oktober → Desember Nonaktif. Rekap Oktober tetap ada.
  * - Nonaktif = akumulasi tahunan (tidak di-reset tiap bulan).
  * - Baris ledger bulan lama tidak dihapus (rekap Isolir per bulan).
  */
@@ -394,9 +394,16 @@ async function backfillOpenSuspended(billingManager, tenantId, customerIds) {
 }
 
 /**
- * Roll ledger yang sudah lewat jarak 2 bulan → Nonaktif.
- * Contoh: isolir Jan di-roll saat bulan kalender Maret (cutoff = Jan).
- * Pelanggan yang masih suspended diubah ke inactive.
+ * Isolir yang sudah lewat 2 bulan dan pelanggan BELUM aktif lagi → Nonaktif otomatis.
+ *
+ * Aturan:
+ * - Jam mulai dari Isolir PERTAMA di episode (MIN bulan ledger).
+ * - Jika sekarang >= bulan_pertama + 2 dan status masih suspended/isolir → set inactive.
+ * - Isolir ulang tanpa sempat aktif lagi TIDAK menunda Nonaktif.
+ * - Kalau sudah sempat aktif lalu Isolir lagi, episode baru = bulan Isolir terbaru
+ *   (ditandai ledger setelah status aktif; praktis: jika masih suspended terus, pakai MIN).
+ *
+ * Contoh: Isolir Oktober, masih Isolir di Desember → Nonaktif otomatis.
  */
 async function ensureMonthRollover(billingManager, tenantId) {
     const tid = parseInt(tenantId, 10);
@@ -409,6 +416,8 @@ async function ensureMonthRollover(billingManager, tenantId) {
         const db = getDb(billingManager);
         const cal = calendarNow();
         const cutoffKey = rolloverCutoffKey(cal.year, cal.month);
+
+        // 1) Tandai ledger yang sudah lewat cutoff sebagai rolled (rekap tetap ada).
         const pending = await dbAll(
             db,
             `SELECT id, customer_id, year, month
@@ -418,45 +427,58 @@ async function ensureMonthRollover(billingManager, tenantId) {
                AND (year * 100 + month) <= ?`,
             [tid, cutoffKey]
         );
-        if (!pending.length) return { rolled: 0 };
+        if (pending.length) {
+            await dbRun(
+                db,
+                `UPDATE customer_isolir_ledger
+                 SET rolled_to_nonaktif_at = datetime('now','localtime'),
+                     updated_at = datetime('now','localtime')
+                 WHERE tenant_id = ?
+                   AND rolled_to_nonaktif_at IS NULL
+                   AND (year * 100 + month) <= ?`,
+                [tid, cutoffKey]
+            );
+        }
 
-        const customerIds = [...new Set(pending.map((r) => Number(r.customer_id)).filter(Boolean))];
-        await dbRun(
+        // 2) Semua yang masih Isolir/suspended: jika Isolir pertamanya sudah >= 2 bulan
+        //    dan belum aktif lagi → Nonaktif otomatis.
+        const agedRows = await dbAll(
             db,
-            `UPDATE customer_isolir_ledger
-             SET rolled_to_nonaktif_at = datetime('now','localtime'),
-                 updated_at = datetime('now','localtime')
+            `SELECT customer_id, MIN(year * 100 + month) AS earliest_key
+             FROM customer_isolir_ledger
              WHERE tenant_id = ?
-               AND rolled_to_nonaktif_at IS NULL
-               AND (year * 100 + month) <= ?`,
+             GROUP BY customer_id
+             HAVING MIN(year * 100 + month) <= ?`,
             [tid, cutoffKey]
-        );
-
-        // Jangan Nonaktif-kan jika masih ada Isolir lebih baru (isolir ulang).
-        // Contoh: Isolir Jan + Isolir ulang Feb → di Maret hanya roll Jan;
-        // pelanggan tetap Isolir sampai Feb juga lewat jarak 2 bulan (April).
-        const newerOpenRows = await dbAll(
-            db,
-            `SELECT DISTINCT customer_id FROM customer_isolir_ledger
-             WHERE tenant_id = ?
-               AND rolled_to_nonaktif_at IS NULL
-               AND (year * 100 + month) > ?`,
-            [tid, cutoffKey]
-        );
-        const hasNewerOpen = new Set(
-            newerOpenRows.map((r) => Number(r.customer_id)).filter(Boolean)
         );
 
         let inactivated = 0;
-        for (const cid of customerIds) {
+        for (const row of agedRows) {
+            const cid = Number(row.customer_id);
+            if (!Number.isFinite(cid)) continue;
             try {
-                if (hasNewerOpen.has(cid)) continue;
                 const customer = await billingManager.getCustomerById(cid);
                 if (!customer) continue;
                 const st = String(customer.status || '')
                     .toLowerCase()
                     .trim();
+                // Sudah aktif lagi dalam 2 bulan → jangan Nonaktif.
+                if (st === 'active' || st === 'aktif') continue;
+                // Hanya yang masih Isolir / suspended yang dipaksa Nonaktif.
                 if (st !== 'suspended' && st !== 'isolir') continue;
+
+                // Roll sisa ledger terbuka milik pelanggan ini (episode selesai).
+                await dbRun(
+                    db,
+                    `UPDATE customer_isolir_ledger
+                     SET rolled_to_nonaktif_at = COALESCE(rolled_to_nonaktif_at, datetime('now','localtime')),
+                         updated_at = datetime('now','localtime')
+                     WHERE tenant_id = ?
+                       AND customer_id = ?
+                       AND rolled_to_nonaktif_at IS NULL`,
+                    [tid, cid]
+                );
+
                 await billingManager.setCustomerStatusById(cid, 'inactive', {
                     skipIsolirLedger: true
                 });
@@ -467,8 +489,9 @@ async function ensureMonthRollover(billingManager, tenantId) {
                 );
             }
         }
+
         logger.info(
-            `[isolir-ledger] rollover tenant=${tid} ledger=${pending.length} inactive=${inactivated} cutoff<=${cutoffKey} now=${cal.year}-${cal.month} gap=${ISOLIR_TO_NONAKTIF_MONTHS}m`
+            `[isolir-ledger] rollover tenant=${tid} ledgerRolled=${pending.length} inactive=${inactivated} cutoff<=${cutoffKey} now=${cal.year}-${cal.month} gap=${ISOLIR_TO_NONAKTIF_MONTHS}m`
         );
         return { rolled: pending.length, inactivated };
     })().finally(() => {
