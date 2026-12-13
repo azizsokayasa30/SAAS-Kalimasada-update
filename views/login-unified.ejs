@@ -22,16 +22,19 @@
 
         * { box-sizing: border-box; }
 
-        body {
+        /* Login page: kunci background gelap — jangan kena override tema light global. */
+        html[data-theme='light'] body,
+        html[data-theme='dark'] body,
+        html body {
             position: relative;
             min-height: 100vh;
             margin: 0;
-            color: var(--ink) !important;
+            color: #e2e8f0 !important;
             font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
             background:
-                radial-gradient(circle at top left, rgba(14, 165, 233, .12), transparent 30rem),
-                radial-gradient(circle at bottom right, rgba(34, 197, 94, .08), transparent 28rem),
-                #0b2235;
+                radial-gradient(circle at top left, rgba(14, 165, 233, .16), transparent 30rem),
+                radial-gradient(circle at bottom right, rgba(34, 197, 94, .10), transparent 28rem),
+                #0b2235 !important;
         }
 
         body::before {
@@ -41,7 +44,7 @@
             z-index: 0;
             pointer-events: none;
             background: url('/img/login-smart-work.svg') center / cover no-repeat;
-            opacity: .86;
+            opacity: .78;
         }
 
         body::after {
@@ -51,8 +54,8 @@
             z-index: 0;
             pointer-events: none;
             background:
-                linear-gradient(90deg, rgba(7, 17, 31, .08), rgba(7, 17, 31, 0) 52%, rgba(8, 47, 73, .03)),
-                radial-gradient(circle at 72% 30%, rgba(14, 165, 233, .03), transparent 24rem);
+                linear-gradient(90deg, rgba(7, 17, 31, .55), rgba(7, 17, 31, .18) 48%, rgba(8, 47, 73, .28)),
+                radial-gradient(circle at 72% 30%, rgba(14, 165, 233, .08), transparent 24rem);
         }
 
         .page {
@@ -69,9 +72,14 @@
         }
 
         .hero {
-            padding: clamp(10px, 2vw, 18px);
-            color: #fff;
-            text-shadow: 0 2px 18px rgba(2, 6, 23, .72);
+            padding: clamp(14px, 2.4vw, 22px);
+            border-radius: 28px;
+            color: #fff !important;
+            text-shadow: none;
+            background: rgba(7, 17, 31, .62);
+            border: 1px solid rgba(255, 255, 255, .12);
+            box-shadow: 0 18px 48px rgba(2, 6, 23, .28);
+            backdrop-filter: blur(10px);
         }
 
         .eyebrow {
@@ -79,14 +87,18 @@
             align-items: center;
             gap: 8px;
             padding: 8px 12px;
-            border: 1px solid rgba(255, 255, 255, .16);
+            border: 1px solid rgba(255, 255, 255, .28);
             border-radius: 999px;
-            background: rgba(255, 255, 255, .08);
-            color: rgba(255, 255, 255, .86);
+            background: rgba(15, 23, 42, .45);
+            color: #f8fafc !important;
             font-size: .82rem;
             font-weight: 650;
             letter-spacing: .04em;
             text-transform: uppercase;
+        }
+
+        .eyebrow i {
+            color: #7dd3fc !important;
         }
 
         .hero h1 {
@@ -96,15 +108,18 @@
             line-height: 1.02;
             font-weight: 750;
             letter-spacing: -.05em;
+            color: #ffffff !important;
         }
 
         .hero p {
             max-width: 620px;
             margin: 0;
-            color: rgba(226, 232, 240, .84);
+            color: #f1f5f9 !important;
             font-size: clamp(1rem, 2vw, 1.16rem);
             line-height: 1.75;
-            font-weight: 400;
+            font-weight: 450;
+            text-shadow: none;
+            opacity: 1 !important;
         }
 
         .motivation {
@@ -119,10 +134,10 @@
             gap: 12px;
             align-items: flex-start;
             padding: 16px;
-            border: 1px solid rgba(255, 255, 255, .14);
+            border: 1px solid rgba(255, 255, 255, .22);
             border-radius: 20px;
-            background: rgba(15, 23, 42, .24);
-            box-shadow: 0 14px 34px rgba(0, 0, 0, .12);
+            background: rgba(15, 23, 42, .55);
+            box-shadow: 0 14px 34px rgba(0, 0, 0, .18);
             backdrop-filter: blur(14px);
         }
 
@@ -134,19 +149,19 @@
             justify-content: center;
             flex: 0 0 34px;
             border-radius: 12px;
-            background: rgba(14, 165, 233, .18);
-            color: #7dd3fc;
+            background: rgba(14, 165, 233, .22);
+            color: #7dd3fc !important;
         }
 
         .motivation-card strong {
             display: block;
-            color: #fff;
+            color: #ffffff !important;
             font-weight: 700;
             margin-bottom: 2px;
         }
 
         .motivation-card span {
-            color: rgba(226, 232, 240, .78);
+            color: #e2e8f0 !important;
             line-height: 1.55;
             font-size: .94rem;
             font-weight: 400;
@@ -343,9 +358,23 @@
 
         .footer {
             margin-top: 18px;
-            color: rgba(226, 232, 240, .72);
+            color: #cbd5e1 !important;
             font-size: .86rem;
             text-align: center;
+            text-shadow: 0 1px 8px rgba(2, 6, 23, .55);
+        }
+
+        /* Tenant switcher di kartu login harus tetap terbaca. */
+        .login-card .alert-info {
+            color: #0f172a !important;
+        }
+        .login-card .alert-info a {
+            color: #0369a1 !important;
+            font-weight: 650;
+            text-decoration: underline;
+        }
+        .login-card .alert-info .text-muted {
+            color: #475569 !important;
         }
 
         @media (max-width: 900px) {
@@ -441,9 +470,8 @@
                             <% if (typeof directHostAccess !== 'undefined' && directHostAccess) { %>
                             <div class="mt-1 text-muted" style="font-size:0.78rem;">
                                 Akses via IP — ganti tenant:
-                                <a href="/login?tenant=login">login</a> ·
-                                <a href="/login?tenant=default">default</a> ·
-                                <a href="/login?tenant=lebakwangi">lebakwangi</a>
+                                <a href="/login?tenant=skynet">skynet</a> ·
+                                <a href="/login?tenant=billing">billing</a>
                             </div>
                             <% } %>
                         </div>

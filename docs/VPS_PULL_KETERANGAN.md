@@ -51,7 +51,7 @@ Pastikan 3 commit ini ada (urutan dari terbaru):
 
 ## 3. `7bec2b8` — Jarak Isolir → Nonaktif = 2 bulan
 
-**Keterangan:** Isolir baru pindah ke Nonaktif setelah **2 bulan** kalender. Contoh: isolir Januari tetap di Isolir sepanjang Februari, masuk Nonaktif di Maret. Menu Isolir menampilkan ledger terbuka dalam jendela 2 bulan.
+**Keterangan:** Isolir baru pindah ke Nonaktif setelah **2 bulan** kalender. Contoh: isolir Januari → 1 Februari Isolir menu = 0; masuk Nonaktif di Maret. Menu Isolir = ledger **bulan yang dipilih saja** (reset tiap ganti bulan); rekap per bulan tidak hilang.
 
 **File:**
 - `config/collectorIsolirLedger.js`

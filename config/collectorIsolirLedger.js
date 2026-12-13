@@ -1,10 +1,12 @@
 /**
  * Ledger isolir kolektor:
- * - Angka Isolir menu utama = ledger terbuka (belum di-roll) dalam jendela 2 bulan.
+ * - Angka Isolir menu utama = HANYA bulan kalender yang sedang dilihat.
+ *   Contoh: 15 Isolir di Januari → 1 Februari Isolir menu = 0 (bulan baru).
  * - Jarak Isolir → Nonaktif = 2 bulan kalender. Contoh: isolir Januari
- *   tetap di Isolir sepanjang Februari, baru roll ke Nonaktif saat Maret.
+ *   masuk Nonaktif mulai Maret (status → inactive). Februari: tidak di Isolir
+ *   menu, belum di Nonaktif; rekap Januari tetap ada di histori.
  * - Nonaktif = akumulasi tahunan (tidak di-reset tiap bulan).
- * - Baris ledger bulan lama tetap ada sebagai histori Isolir.
+ * - Baris ledger bulan lama tidak dihapus (rekap Isolir per bulan).
  */
 const logger = require('./logger');
 
@@ -226,9 +228,25 @@ async function ensureMonthRollover(billingManager, tenantId) {
             [tid, cutoffKey]
         );
 
+        // Jangan Nonaktif-kan jika masih ada Isolir lebih baru (isolir ulang).
+        // Contoh: Isolir Jan + Isolir ulang Feb → di Maret hanya roll Jan;
+        // pelanggan tetap Isolir sampai Feb juga lewat jarak 2 bulan (April).
+        const newerOpenRows = await dbAll(
+            db,
+            `SELECT DISTINCT customer_id FROM customer_isolir_ledger
+             WHERE tenant_id = ?
+               AND rolled_to_nonaktif_at IS NULL
+               AND (year * 100 + month) > ?`,
+            [tid, cutoffKey]
+        );
+        const hasNewerOpen = new Set(
+            newerOpenRows.map((r) => Number(r.customer_id)).filter(Boolean)
+        );
+
         let inactivated = 0;
         for (const cid of customerIds) {
             try {
+                if (hasNewerOpen.has(cid)) continue;
                 const customer = await billingManager.getCustomerById(cid);
                 if (!customer) continue;
                 const st = String(customer.status || '')
@@ -278,36 +296,42 @@ async function prepareForCollectorView(billingManager, tenantId, mappedCustomerI
     }
 }
 
+/**
+ * ID pelanggan untuk tab/menu Isolir pada periode yang dipilih.
+ * - Bulan spesifik / default: HANYA ledger bulan itu (tiap ganti bulan angka
+ *   Isolir periode baru mulai dari 0; rekap bulan lama tetap bisa dibuka).
+ * - month 'all' / '0': rekap Isolir seluruh bulan dalam tahun itu.
+ * Ledger tidak dihapus; roll ke Nonaktif tetap di ensureMonthRollover (+2 bulan).
+ */
 async function getIsolirCustomerIdSet(billingManager, tenantId, year, month) {
     const tid = parseInt(tenantId, 10);
-    const y = parseInt(year, 10);
-    const m = parseInt(month, 10);
-    if (!Number.isFinite(tid) || !Number.isFinite(y) || !Number.isFinite(m)) {
+    if (!Number.isFinite(tid)) {
         return new Set();
     }
     await ensureTable(billingManager);
     const db = getDb(billingManager);
     const cal = calendarNow();
-    const viewingCurrent = y === cal.year && m === cal.month;
 
-    // Menu Isolir periode berjalan: semua ledger terbuka dalam jendela 2 bulan
-    // (belum roll ke Nonaktif), supaya jarak Isolir → Nonaktif tetap 2 bulan.
-    // Periode histori (bukan bulan ini): tetap rekapan ledger bulan itu.
+    const explicitAll =
+        String(month || '').toLowerCase() === 'all' || String(month) === '0';
+
+    let y = parseInt(year, 10);
+    if (!Number.isFinite(y)) y = cal.year;
+
     let rows;
-    if (viewingCurrent) {
-        const cutoffKey = rolloverCutoffKey(cal.year, cal.month);
+    if (explicitAll) {
         rows = await dbAll(
             db,
             `SELECT DISTINCT customer_id FROM customer_isolir_ledger
-             WHERE tenant_id = ?
-               AND rolled_to_nonaktif_at IS NULL
-               AND (year * 100 + month) > ?`,
-            [tid, cutoffKey]
+             WHERE tenant_id = ? AND year = ?`,
+            [tid, y]
         );
     } else {
+        let m = parseInt(month, 10);
+        if (!Number.isFinite(m) || m < 1 || m > 12) m = cal.month;
         rows = await dbAll(
             db,
-            `SELECT customer_id FROM customer_isolir_ledger
+            `SELECT DISTINCT customer_id FROM customer_isolir_ledger
              WHERE tenant_id = ? AND year = ? AND month = ?`,
             [tid, y, m]
         );
