@@ -141,8 +141,200 @@ async function recordIsolir(billingManager, customerId, tenantId, opts = {}) {
 }
 
 /**
- * Backfill: pelanggan yang masih suspended tanpa ledger "open" dicatat di bulan berjalan.
- * Tidak langsung di-roll saat deploy — baru pindah Nonaktif setelah jarak 2 bulan.
+ * Cari bulan Isolir paling awal dari notifikasi / activity (untuk rekap histori).
+ * @returns {Promise<Map<number, {year:number, month:number}>>}
+ */
+async function loadEarliestIsolirMonthsFromHistory(db, tenantId, customerIds) {
+    const tid = parseInt(tenantId, 10);
+    const ids = (customerIds || [])
+        .map((x) => parseInt(x, 10))
+        .filter((n) => Number.isFinite(n) && n > 0);
+    /** @type {Map<number, {year:number, month:number, at:string}>} */
+    const earliest = new Map();
+    if (!Number.isFinite(tid) || !ids.length) return earliest;
+
+    const remember = (customerId, atRaw, y, m) => {
+        const cid = Number(customerId);
+        if (!Number.isFinite(cid) || !ids.includes(cid)) return;
+        const year = Number(y);
+        const month = Number(m);
+        if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) return;
+        const at = String(atRaw || '');
+        const prev = earliest.get(cid);
+        if (!prev || at < prev.at || periodKey(year, month) < periodKey(prev.year, prev.month)) {
+            earliest.set(cid, { year, month, at });
+        }
+    };
+
+    // Notifikasi kolektor: ref_id = ISOLIR-{customerId}
+    try {
+        const refPh = ids.map(() => '?').join(',');
+        const refs = ids.map((id) => `ISOLIR-${id}`);
+        const notifRows = await dbAll(
+            db,
+            `SELECT ref_id, created_at,
+                    CAST(strftime('%Y', created_at) AS INTEGER) AS y,
+                    CAST(strftime('%m', created_at) AS INTEGER) AS m
+             FROM collector_field_notifications
+             WHERE kind = 'ISOLIR'
+               AND ref_id IN (${refPh})`,
+            refs
+        );
+        for (const r of notifRows) {
+            const m = String(r.ref_id || '').match(/^ISOLIR-(\d+)$/i);
+            if (!m) continue;
+            remember(m[1], r.created_at, r.y, r.m);
+        }
+    } catch (_) {
+        /* tabel/kolom bisa berbeda di DB lama */
+    }
+
+    // Activity log isolir (metadata JSON atau description mengandung id)
+    try {
+        const actRows = await dbAll(
+            db,
+            `SELECT description, metadata, created_at,
+                    CAST(strftime('%Y', created_at) AS INTEGER) AS y,
+                    CAST(strftime('%m', created_at) AS INTEGER) AS m
+             FROM activity_logs
+             WHERE (tenant_id = ? OR tenant_id IS NULL)
+               AND (
+                 LOWER(COALESCE(action,'')) LIKE '%isolir%'
+                 OR LOWER(COALESCE(description,'')) LIKE '%isolir%'
+               )
+             ORDER BY id ASC
+             LIMIT 5000`,
+            [tid]
+        );
+        for (const r of actRows) {
+            let cid = null;
+            try {
+                const meta = r.metadata ? JSON.parse(r.metadata) : null;
+                if (meta && meta.customer_id != null) cid = Number(meta.customer_id);
+                else if (meta && meta.customerId != null) cid = Number(meta.customerId);
+            } catch (_) {}
+            if (!Number.isFinite(cid)) {
+                const m = String(r.description || '').match(
+                    /(?:customer|pelanggan)\s*#?\s*(\d+)/i
+                );
+                if (m) cid = Number(m[1]);
+            }
+            if (Number.isFinite(cid)) remember(cid, r.created_at, r.y, r.m);
+        }
+    } catch (_) {
+        /* ignore */
+    }
+
+    const out = new Map();
+    for (const [cid, v] of earliest) out.set(cid, { year: v.year, month: v.month });
+    return out;
+}
+
+/**
+ * Isi rekap Isolir dari histori notifikasi/activity (bulan kejadian asli).
+ * Idempotent — tidak menimpa bulan yang sudah ada.
+ */
+async function backfillIsolirRekapFromHistory(billingManager, tenantId, customerIds) {
+    const tid = parseInt(tenantId, 10);
+    if (!Number.isFinite(tid) || tid <= 0) return 0;
+    await ensureTable(billingManager);
+    const db = getDb(billingManager);
+    const ids = (customerIds || [])
+        .map((x) => parseInt(x, 10))
+        .filter((n) => Number.isFinite(n) && n > 0);
+    if (!ids.length) return 0;
+
+    const earliest = await loadEarliestIsolirMonthsFromHistory(db, tid, ids);
+    let inserted = 0;
+    for (const [cid, ym] of earliest) {
+        await recordIsolir(billingManager, cid, tid, {
+            year: ym.year,
+            month: ym.month,
+            by: 'history',
+            reason: 'Rekap Isolir dari histori'
+        });
+        inserted += 1;
+    }
+    return inserted;
+}
+
+/**
+ * Perbaiki backfill yang salah masuk ke bulan berjalan:
+ * pindahkan ke bulan sebelumnya agar rekap bulan lalu tidak kosong
+ * (menu bulan berjalan tetap 0 sampai ada Isolir baru di bulan itu).
+ */
+async function repairMisplacedCurrentMonthBackfill(billingManager, tenantId) {
+    const tid = parseInt(tenantId, 10);
+    if (!Number.isFinite(tid) || tid <= 0) return 0;
+    await ensureTable(billingManager);
+    const db = getDb(billingManager);
+    const cal = calendarNow();
+    const prev = shiftPeriod(cal.year, cal.month, -1);
+
+    const rows = await dbAll(
+        db,
+        `SELECT id, customer_id FROM customer_isolir_ledger
+         WHERE tenant_id = ?
+           AND year = ? AND month = ?
+           AND rolled_to_nonaktif_at IS NULL
+           AND LOWER(TRIM(COALESCE(isolir_by,''))) = 'backfill'`,
+        [tid, cal.year, cal.month]
+    );
+    if (!rows.length) return 0;
+
+    let moved = 0;
+    for (const row of rows) {
+        const cid = Number(row.customer_id);
+        // Sudah punya ledger di bulan lain? jangan pindah.
+        const other = await dbAll(
+            db,
+            `SELECT id FROM customer_isolir_ledger
+             WHERE tenant_id = ? AND customer_id = ?
+               AND NOT (year = ? AND month = ?)
+             LIMIT 1`,
+            [tid, cid, cal.year, cal.month]
+        );
+        if (other.length) continue;
+
+        // Target bulan sudah terisi → hapus baris backfill bulan ini.
+        const existsPrev = await dbAll(
+            db,
+            `SELECT id FROM customer_isolir_ledger
+             WHERE tenant_id = ? AND customer_id = ? AND year = ? AND month = ?
+             LIMIT 1`,
+            [tid, cid, prev.year, prev.month]
+        );
+        if (existsPrev.length) {
+            await dbRun(db, `DELETE FROM customer_isolir_ledger WHERE id = ?`, [row.id]);
+            moved += 1;
+            continue;
+        }
+
+        await dbRun(
+            db,
+            `UPDATE customer_isolir_ledger
+             SET year = ?, month = ?,
+                 reason = COALESCE(reason, 'Rekap Isolir bulan sebelumnya'),
+                 updated_at = datetime('now','localtime')
+             WHERE id = ?`,
+            [prev.year, prev.month, row.id]
+        );
+        moved += 1;
+    }
+    if (moved > 0) {
+        logger.info(
+            `[isolir-ledger] repair backfill tenant=${tid} moved=${moved} -> ${prev.year}-${prev.month}`
+        );
+    }
+    return moved;
+}
+
+/**
+ * Backfill: pelanggan suspended tanpa ledger open.
+ * Bulan yang dicatat = bulan Isolir dari histori bila ada; jika tidak ada,
+ * pakai BULAN SEBELUMNYA (bukan bulan berjalan) supaya:
+ * - rekap bulan lalu terisi
+ * - menu Isolir bulan berjalan tetap mulai dari 0
  */
 async function backfillOpenSuspended(billingManager, tenantId, customerIds) {
     const tid = parseInt(tenantId, 10);
@@ -176,13 +368,25 @@ async function backfillOpenSuspended(billingManager, tenantId, customerIds) {
     );
 
     const cal = calendarNow();
+    const prev = shiftPeriod(cal.year, cal.month, -1);
+    const earliest = await loadEarliestIsolirMonthsFromHistory(
+        db,
+        tid,
+        custRows.map((r) => r.id)
+    );
+
     let inserted = 0;
     for (const row of custRows) {
+        const fromHistory = earliest.get(Number(row.id));
+        const year = fromHistory ? fromHistory.year : prev.year;
+        const month = fromHistory ? fromHistory.month : prev.month;
         await recordIsolir(billingManager, row.id, tid, {
-            year: cal.year,
-            month: cal.month,
-            by: 'backfill',
-            reason: 'Backfill isolir terbuka'
+            year,
+            month,
+            by: fromHistory ? 'history' : 'backfill',
+            reason: fromHistory
+                ? 'Rekap Isolir dari histori'
+                : 'Backfill Isolir ke rekap bulan sebelumnya'
         });
         inserted += 1;
     }
@@ -282,7 +486,13 @@ async function prepareForCollectorView(billingManager, tenantId, mappedCustomerI
         .map((x) => parseInt(x, 10))
         .filter((n) => Number.isFinite(n) && n > 0);
     try {
+        // 1) Rekap dari histori kejadian Isolir (bulan asli)
+        await backfillIsolirRekapFromHistory(billingManager, tid, ids);
+        // 2) Pindahkan backfill yang salah masuk bulan berjalan → bulan sebelumnya
+        await repairMisplacedCurrentMonthBackfill(billingManager, tid);
+        // 3) Suspended tanpa ledger → catat di bulan histori / bulan sebelumnya
         await backfillOpenSuspended(billingManager, tid, ids);
+        // 4) Roll Isolir yang sudah lewat jarak 2 bulan → Nonaktif
         await ensureMonthRollover(billingManager, tid);
         // Nonaktif: pastikan tidak tersisa tagihan unpaid sama sekali.
         if (typeof billingManager.cancelUnpaidInvoicesForInactiveCustomers === 'function') {
@@ -420,6 +630,8 @@ module.exports = {
     ensureTable,
     recordIsolir,
     backfillOpenSuspended,
+    backfillIsolirRekapFromHistory,
+    repairMisplacedCurrentMonthBackfill,
     ensureMonthRollover,
     prepareForCollectorView,
     getIsolirCustomerIdSet,
