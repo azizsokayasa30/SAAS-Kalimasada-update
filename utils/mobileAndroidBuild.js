@@ -25,6 +25,9 @@ const PRODUCTION_CERT_SHA256 = 'e2eb457739d49234a2b0bae4123deb166376e102bd6b2a8d
 const MIN_KNOWN_PRODUCTION_BUILD = 91;
 const OTA_LATEST_APK_NAME = 'kalimasada-mobile-latest.apk';
 const BUILD_STATUS_PATH = path.join(PROJECT_ROOT, 'data/mobile-android-build.json');
+/** Package production di lapangan (OTA harus menimpa app ini — jangan pakai .prod). */
+const EXPECTED_PRODUCTION_PACKAGE = 'com.example.billing_kalimasada_mobile';
+const GRADLE_APP_PATH = path.join(MOBILE_DIR, 'android/app/build.gradle.kts');
 
 function getExpectedCertSha256() {
     const fromSettings = normalizeSha256(getSetting('mobile_android_expected_cert_sha256', '') || '');
@@ -239,6 +242,61 @@ function normalizeBuildNumber(requested) {
     return req;
 }
 
+function resolveAaptPath() {
+    const buildToolsRoot = path.join(DEFAULT_ANDROID_SDK_PATH, 'build-tools');
+    if (!fs.existsSync(buildToolsRoot)) return null;
+    const versions = fs
+        .readdirSync(buildToolsRoot)
+        .filter((name) => fs.existsSync(path.join(buildToolsRoot, name, 'aapt')))
+        .sort()
+        .reverse();
+    return versions.length ? path.join(buildToolsRoot, versions[0], 'aapt') : null;
+}
+
+/**
+ * Pastikan flavor production di Gradle tidak memakai applicationIdSuffix (.prod).
+ * Dipanggil sebelum flutter build supaya OTA tidak pecah lagi.
+ */
+function assertProductionPackageConfig() {
+    if (!fs.existsSync(GRADLE_APP_PATH)) {
+        throw new Error(`File Gradle tidak ditemukan: ${GRADLE_APP_PATH}`);
+    }
+    const src = fs.readFileSync(GRADLE_APP_PATH, 'utf8');
+    const prodBlock = src.match(/create\s*\(\s*["']production["']\s*\)\s*\{([\s\S]*?)\n\s*\}/);
+    if (!prodBlock) {
+        throw new Error(
+            'Flavor production tidak ditemukan di android/app/build.gradle.kts — periksa konfigurasi Android.'
+        );
+    }
+    const block = prodBlock[1];
+    const suffixMatch = block.match(/applicationIdSuffix\s*=\s*["']([^"']+)["']/);
+    if (suffixMatch) {
+        throw new Error(
+            `Flavor production tidak boleh punya applicationIdSuffix ("${suffixMatch[1]}"). ` +
+                `OTA butuh package ${EXPECTED_PRODUCTION_PACKAGE} tanpa suffix. Hapus baris itu lalu build lagi.`
+        );
+    }
+    appendBuildLog(
+        `Package production OK (tanpa suffix) → ${EXPECTED_PRODUCTION_PACKAGE}`
+    );
+}
+
+function readApkPackageName(apkPath) {
+    const { execFileSync } = require('child_process');
+    const aapt = resolveAaptPath();
+    if (!aapt) return null;
+    try {
+        const out = execFileSync(aapt, ['dump', 'badging', apkPath], {
+            encoding: 'utf8',
+            maxBuffer: 2 * 1024 * 1024
+        });
+        const m = out.match(/package:\s*name='([^']+)'/);
+        return m ? m[1] : null;
+    } catch (_) {
+        return null;
+    }
+}
+
 function validateBuiltApk(apkPath) {
     if (!fs.existsSync(apkPath)) {
         throw new Error(`APK tidak ditemukan: ${apkPath}`);
@@ -265,6 +323,19 @@ function validateBuiltApk(apkPath) {
     }
     appendBuildLog(`Validasi APK OK: ${sizeMb} MB, semua arsitektur (arm, arm64, x86_64).`);
 
+    const pkg = readApkPackageName(apkPath);
+    if (pkg) {
+        if (pkg !== EXPECTED_PRODUCTION_PACKAGE) {
+            throw new Error(
+                `Package APK salah: "${pkg}" (harus "${EXPECTED_PRODUCTION_PACKAGE}"). ` +
+                    `Kalau ada suffix .prod/.local, update OTA tidak menimpa app user. Perbaiki flavor production lalu build ulang.`
+            );
+        }
+        appendBuildLog(`Package APK cocok: ${pkg}`);
+    } else {
+        appendBuildLog('Peringatan: aapt tidak tersedia — package APK tidak diverifikasi.');
+    }
+
     try {
         const { execFileSync } = require('child_process');
         const bt = path.join(DEFAULT_ANDROID_SDK_PATH, 'build-tools/35.0.0/apksigner');
@@ -285,7 +356,7 @@ function validateBuiltApk(apkPath) {
         if (e.message && e.message.includes('Sertifikat APK')) throw e;
     }
 
-    return { size_mb: sizeMb };
+    return { size_mb: sizeMb, package_name: pkg || null };
 }
 
 function getDefaultFlutterSdkPath() {
@@ -390,6 +461,21 @@ function writeEnvApiUrl(apiUrl) {
         ].join('\n'),
         'utf8'
     );
+    // pubspec.yaml memuat .env.local sebagai asset — file harus ada meski build production.
+    const envLocalPath = path.join(MOBILE_DIR, '.env.local');
+    if (!fs.existsSync(envLocalPath)) {
+        fs.writeFileSync(
+            envLocalPath,
+            [
+                '# Flavor local — dibuat otomatis agar asset bundle tidak gagal',
+                `# ${new Date().toISOString()}`,
+                '',
+                'API_URL=http://127.0.0.1:4555',
+                ''
+            ].join('\n'),
+            'utf8'
+        );
+    }
     return url;
 }
 
@@ -900,6 +986,8 @@ async function startAndroidApkBuild(options = {}) {
             throw new Error('Folder billing_kalimasada_mobile tidak ada');
         }
 
+        assertProductionPackageConfig();
+
         appendBuildLog('flutter pub get …');
         await runCommand(flutterPath, ['pub', 'get'], MOBILE_DIR, appendBuildLog);
 
@@ -1002,6 +1090,8 @@ module.exports = {
     normalizeBuildNumber,
     getDefaultFlutterSdkPath,
     resolveFlutterPathSetting,
+    assertProductionPackageConfig,
+    EXPECTED_PRODUCTION_PACKAGE,
     MOBILE_DIR,
     PUBLIC_APK_DIR,
     KEYSTORE_FILE,

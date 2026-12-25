@@ -14,6 +14,7 @@ import '../store/auth_provider.dart';
 import '../store/customer_provider.dart';
 import '../utils/customer_location_tag_utils.dart';
 import '../widgets/customer_home_map_marker.dart';
+import '../widgets/satellite_tile_layer.dart';
 import '../widgets/customer_location_tag_badge.dart';
 import '../widgets/tag_location_summary_cards.dart';
 import 'tagged_customer_list_screen.dart';
@@ -533,15 +534,11 @@ class _TagCustomerLocationScreenState extends State<TagCustomerLocationScreen>
                           options: MapOptions(
                             initialCenter: _defaultLocation,
                             initialZoom: 15,
+                            maxZoom: kSatelliteMapMaxZoom,
                             onTap: _onMapTap,
                           ),
                           children: [
-                            TileLayer(
-                              urlTemplate:
-                                  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-                              userAgentPackageName:
-                                  'com.example.billing_kalimasada_mobile',
-                            ),
+                            const SatelliteTileLayer(),
                             if (_selectedLocation != null)
                               MarkerLayer(
                                 markers: [

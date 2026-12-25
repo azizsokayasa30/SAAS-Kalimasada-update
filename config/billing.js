@@ -10019,18 +10019,34 @@ ${lifetimePaymentStatusSql}
     _buildCustomersInAreasWhere(areaIds, alias = '') {
         const a = alias ? `${alias}.` : '';
         const placeholders = areaIds.map(() => '?').join(',');
+        // Tangkap tenant sinkron — callback sqlite kehilangan AsyncLocalStorage.
+        const tenantId = this._resolveTenantIdForRead();
+        if (tenantId == null) {
+            return { clause: '1=0', params: [] };
+        }
         return {
             clause: `(
-                ${a}area_id IN (${placeholders})
-                OR LOWER(TRIM(IFNULL(${a}area, ''))) IN (
-                    SELECT LOWER(TRIM(nama_area)) FROM areas WHERE id IN (${placeholders})
-                )
-                OR LOWER(TRIM(IFNULL(${a}area, ''))) IN (
-                    SELECT LOWER(TRIM(kode_area)) FROM areas
-                    WHERE id IN (${placeholders}) AND kode_area IS NOT NULL AND TRIM(kode_area) != ''
+                ${a}tenant_id = ?
+                AND (
+                    ${a}area_id IN (${placeholders})
+                    OR (
+                        TRIM(IFNULL(${a}area, '')) != ''
+                        AND EXISTS (
+                            SELECT 1 FROM areas ar
+                            WHERE ar.id IN (${placeholders})
+                              AND ar.tenant_id = ${a}tenant_id
+                              AND (
+                                  LOWER(TRIM(IFNULL(ar.nama_area, ''))) = LOWER(TRIM(${a}area))
+                                  OR (
+                                      TRIM(IFNULL(ar.kode_area, '')) != ''
+                                      AND LOWER(TRIM(ar.kode_area)) = LOWER(TRIM(${a}area))
+                                  )
+                              )
+                        )
+                    )
                 )
             )`,
-            params: [...areaIds, ...areaIds, ...areaIds]
+            params: [tenantId, ...areaIds, ...areaIds]
         };
     }
 
@@ -10154,6 +10170,8 @@ ${lifetimePaymentStatusSql}
      */
     async getAutoIsolirScheduleSummary(area_ids) {
         const ids = this._normalizeAreaIds(area_ids);
+        // Tangkap tenant sinkron sebelum callback sqlite.
+        const tenantId = this._resolveTenantIdForRead();
         let whereClause = '';
         let areaParams = [];
         let joinWhereClause = '';
@@ -10162,6 +10180,13 @@ ${lifetimePaymentStatusSql}
             whereClause = `WHERE ${built.clause}`;
             areaParams = built.params;
             joinWhereClause = `WHERE ${this._buildCustomersInAreasWhere(ids, 'c').clause}`;
+        } else if (tenantId != null) {
+            whereClause = 'WHERE tenant_id = ?';
+            areaParams = [tenantId];
+            joinWhereClause = 'WHERE c.tenant_id = ?';
+        } else {
+            whereClause = 'WHERE 1=0';
+            joinWhereClause = 'WHERE 1=0';
         }
 
         return new Promise((resolve, reject) => {
@@ -10182,7 +10207,7 @@ ${lifetimePaymentStatusSql}
                         c.auto_suspension_day AS day_value,
                         COUNT(*) AS count
                     FROM customers c
-                    LEFT JOIN areas ar ON ar.id = c.area_id
+                    LEFT JOIN areas ar ON ar.id = c.area_id AND ar.tenant_id = c.tenant_id
                     ${joinWhereClause}
                     GROUP BY area_name, c.auto_suspension_day
                     ORDER BY area_name ASC, day_value ASC
@@ -10199,7 +10224,7 @@ ${lifetimePaymentStatusSql}
                             COALESCE(ar.nama_area, NULLIF(TRIM(c.area), ''), '-') AS area_name,
                             c.auto_suspension_day
                         FROM customers c
-                        LEFT JOIN areas ar ON ar.id = c.area_id
+                        LEFT JOIN areas ar ON ar.id = c.area_id AND ar.tenant_id = c.tenant_id
                         ${joinWhereClause}
                         ORDER BY area_name ASC, c.name ASC
                         LIMIT 500

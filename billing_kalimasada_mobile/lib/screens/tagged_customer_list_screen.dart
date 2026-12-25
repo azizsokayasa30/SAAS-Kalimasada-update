@@ -9,6 +9,7 @@ import '../services/tag_customer_search_service.dart';
 import '../store/auth_provider.dart';
 import '../utils/customer_location_tag_utils.dart';
 import '../widgets/customer_home_map_marker.dart';
+import '../widgets/satellite_tile_layer.dart';
 import '../widgets/customer_location_tag_badge.dart';
 
 class TaggedCustomerListScreen extends StatefulWidget {
@@ -171,14 +172,13 @@ class _TaggedCustomerListScreenState extends State<TaggedCustomerListScreen> {
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
                     child: FlutterMap(
-                      options: MapOptions(initialCenter: point, initialZoom: 17),
+                      options: MapOptions(
+                        initialCenter: point,
+                        initialZoom: 17,
+                        maxZoom: kSatelliteMapMaxZoom,
+                      ),
                       children: [
-                        TileLayer(
-                          urlTemplate:
-                              'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-                          userAgentPackageName:
-                              'com.example.billing_kalimasada_mobile',
-                        ),
+                        const SatelliteTileLayer(),
                         MarkerLayer(
                           markers: [
                             Marker(

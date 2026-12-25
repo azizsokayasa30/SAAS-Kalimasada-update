@@ -5,7 +5,7 @@
 
 const { getSetting } = require('./settingsManager');
 const logger = require('./logger');
-const MIN_MONITORING_INTERVAL_MS = 10 * 1000;
+const MIN_MONITORING_INTERVAL_MS = 60 * 1000;
 
 function getSafeIntervalMs(settingKey, defaultMs) {
     const parsed = parseInt(getSetting(settingKey, defaultMs), 10);
@@ -13,7 +13,7 @@ function getSafeIntervalMs(settingKey, defaultMs) {
     return Math.max(intervalMs, MIN_MONITORING_INTERVAL_MS);
 }
 
-const TENANT_POLL_MS = 60 * 1000;
+const TENANT_POLL_MS = 120 * 1000;
 
 class IntervalManager {
     constructor() {

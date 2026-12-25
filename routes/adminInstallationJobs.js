@@ -254,6 +254,9 @@ function dbGet(sql, params = []) {
  * Badge count progress instalasi (update dari teknisi yang belum dilihat admin).
  */
 router.get('/progress-badge', adminAuth, async (req, res) => {
+    if (String(process.env.SKIP_SIDEBAR_BADGES || '').trim() === '1') {
+        return res.json({ success: true, count: 0, paused: true });
+    }
     try {
         const t = tenantSqlFromRequest(req);
         const count = await countUnreadInstallProgress(t.and('ij'), req.session.installationsProgressSeenAt);

@@ -7,7 +7,7 @@ const logger = require('./logger');
 const { getLocalTimestamp } = require('./settingsManager');
 
 const ROUTER_LOCATE_TTL_MS = 2 * 60 * 1000;
-const RESULT_TTL_MS = 2000;
+const RESULT_TTL_MS = 8000;
 const ROUTER_TIMEOUT_MS = 4000;
 
 /** key tenant:login -> { routerId, ts } */

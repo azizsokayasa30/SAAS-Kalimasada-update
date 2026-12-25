@@ -95,8 +95,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     try {
       final status = await _fetchNetworkStatus(<String>[]);
       if (status != null) {
+        // Interface kartu = NAS utama (Dell), jangan tertimpa ether1 POP lain.
+        final mainRouter = _mainTrafficRouterMap(status);
+        final fromMain = mainRouter?['main_interface']?.toString().trim();
         final fromStatus = status['main_interface']?.toString().trim();
-        if (fromStatus != null && fromStatus.isNotEmpty) {
+        if (fromMain != null && fromMain.isNotEmpty) {
+          _trafficInterface = fromMain;
+        } else if (fromStatus != null && fromStatus.isNotEmpty) {
           _trafficInterface = fromStatus;
         }
       }
@@ -269,8 +274,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     Map<String, dynamic>? status,
   }) async {
     try {
+      final mainRouter = _mainTrafficRouterMap(status ?? _networkStatus);
+      final fromMain = mainRouter?['main_interface']?.toString().trim();
       final iface =
-          (status?['main_interface']?.toString().trim().isNotEmpty == true)
+          (fromMain != null && fromMain.isNotEmpty)
+          ? fromMain
+          : (status?['main_interface']?.toString().trim().isNotEmpty == true)
           ? status!['main_interface'].toString().trim()
           : _trafficInterface;
       final interfaceParam = Uri.encodeComponent(iface);
@@ -457,12 +466,28 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     }
   }
 
+  /// Kartu trafik selalu ikuti NAS utama (Dell), bukan routers[0] / ringkasan POP lain.
+  Map<String, dynamic>? _mainTrafficRouterMap([Map<String, dynamic>? status]) {
+    final routersRaw = (status ?? _networkStatus)?['routers'];
+    if (routersRaw is! List || routersRaw.isEmpty) return null;
+    final match = routersRaw.cast<dynamic>().firstWhere((item) {
+      if (item is! Map) return false;
+      final names = [
+        item['name'],
+        item['nas_identifier'],
+        item['router_name'],
+      ].map((value) => value?.toString().toLowerCase() ?? '');
+      return names.any(
+        (value) => value.contains(_trafficRouterName.toLowerCase()),
+      );
+    }, orElse: () => routersRaw.first);
+    if (match is! Map) return null;
+    return Map<String, dynamic>.from(match);
+  }
+
   String _nasName() {
-    final routersRaw = _networkStatus?['routers'];
-    if (routersRaw is! List || routersRaw.isEmpty) return 'NAS';
-    final first = routersRaw.first;
-    if (first is! Map) return 'NAS';
-    final router = Map<String, dynamic>.from(first);
+    final router = _mainTrafficRouterMap();
+    if (router == null) return 'NAS';
     final name = router['name']?.toString().trim();
     if (name != null && name.isNotEmpty) return name;
     return router['nas_identifier']?.toString().trim().isNotEmpty == true
@@ -473,12 +498,24 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   bool _isNasPingSafe() {
-    final routersRaw = _networkStatus?['routers'];
-    if (routersRaw is! List || routersRaw.isEmpty) return false;
-    final first = routersRaw.first;
-    if (first is! Map) return false;
-    final status = first['status']?.toString().trim().toLowerCase();
+    final router = _mainTrafficRouterMap();
+    if (router == null) return false;
+    final status = router['status']?.toString().trim().toLowerCase();
     return status == 'online';
+  }
+
+  /// ONLINE x/y dari NAS utama — jangan campur angka Merden ke kartu Dell.
+  String _nasOnlineLabel(Map<String, dynamic>? networkSummary) {
+    if (_networkStatus == null) return 'DATA BACKEND BELUM TERSEDIA';
+    final main = _mainTrafficRouterMap();
+    num active = _numAt(main, 'active');
+    num total = _numAt(main, 'total');
+    if (main == null || (active == 0 && total == 0 && !_isNasPingSafe())) {
+      active = _numAt(networkSummary, 'active');
+      total = _numAt(networkSummary, 'total');
+    }
+    if (total < active) total = active;
+    return 'ONLINE ${_formatCount(active)}/${_formatCount(total)}';
   }
 
   String _dateLabel() {
@@ -837,9 +874,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 upstream: _formatTraffic(traffic.tx),
                 downstream: _formatTraffic(traffic.rx),
                 samples: _trafficHistory,
-                statusLabel: _networkStatus == null
-                    ? 'DATA BACKEND BELUM TERSEDIA'
-                    : 'ONLINE ${_formatCount(networkSummary?['active'])}/${_formatCount(networkSummary?['total'])}',
+                statusLabel: _nasOnlineLabel(networkSummary),
                 hasData: _networkStatus != null,
               ),
             ),
@@ -890,8 +925,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       icon: Icons.router_rounded,
                       iconColor: const Color(0xFF2F7DF6),
                       title: 'Status Jaringan',
-                      subtitle:
-                          'Online ${_formatCount(networkSummary?['active'])} dari ${_formatCount(networkSummary?['total'])} router/secret',
+                      subtitle: () {
+                        final main = _mainTrafficRouterMap();
+                        num active = _numAt(main, 'active');
+                        num total = _numAt(main, 'total');
+                        if (main == null ||
+                            (active == 0 && total == 0 && !_isNasPingSafe())) {
+                          active = _numAt(networkSummary, 'active');
+                          total = _numAt(networkSummary, 'total');
+                        }
+                        if (total < active) total = active;
+                        final nas = _nasName();
+                        return 'Online ${_formatCount(active)}/${_formatCount(total)} · $nas';
+                      }(),
                       badge: 'LIVE',
                       time: 'Now',
                     )

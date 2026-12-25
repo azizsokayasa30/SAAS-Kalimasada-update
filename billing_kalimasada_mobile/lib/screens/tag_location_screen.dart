@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import '../services/api_client.dart';
 import '../widgets/odp_map_marker.dart';
+import '../widgets/satellite_tile_layer.dart';
 
 class TagLocationScreen extends StatefulWidget {
   const TagLocationScreen({super.key});
@@ -296,15 +297,11 @@ class _TagLocationScreenState extends State<TagLocationScreen>
                         options: MapOptions(
                           initialCenter: _defaultLocation,
                           initialZoom: 15.0,
+                          maxZoom: kSatelliteMapMaxZoom,
                           onTap: _onMapTap,
                         ),
                         children: [
-                          TileLayer(
-                            urlTemplate:
-                                'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-                            userAgentPackageName:
-                                'com.example.billing_kalimasada_mobile',
-                          ),
+                          const SatelliteTileLayer(),
                           if (_selectedLocation != null)
                             MarkerLayer(
                               markers: [

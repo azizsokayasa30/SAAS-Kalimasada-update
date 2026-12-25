@@ -5,7 +5,9 @@ const pppoeNotifications = require('./pppoe-notifications');
 let monitorInterval = null;
 const lastActiveByTenant = new Map();
 let isMonitoring = false;
-const MIN_POLLING_INTERVAL_MS = 10 * 1000;
+const MIN_POLLING_INTERVAL_MS = 60 * 1000;
+/** Burst terlalu besar = restart/resync, bukan login nyata → jangan spam WA. */
+const MAX_NOTIFY_BURST = 20;
 
 function normalizePollingIntervalMs(value, fallbackMs = 300000) {
     const parsed = Number(value);
@@ -30,7 +32,7 @@ async function startPPPoEMonitoring() {
             return { success: true, message: 'Monitoring sudah berjalan' };
         }
 
-        const interval = 30 * 1000;
+        const interval = normalizePollingIntervalMs(90 * 1000, 90 * 1000);
 
         if (monitorInterval) {
             clearInterval(monitorInterval);
@@ -148,9 +150,26 @@ async function checkPPPoEChangesForCurrentTenant(explicitTenantId = null) {
         const stateKey = explicitTenantId ? String(explicitTenantId) : 'current';
         const lastActivePPPoE = lastActiveByTenant.get(stateKey) || [];
 
+        // Boot/resync: seed baseline tanpa notifikasi massal (dulu bikin CPU meledak).
+        if (!lastActiveByTenant.has(stateKey)) {
+            lastActiveByTenant.set(stateKey, activeNow);
+            logger.info(
+                `📊 PPPoE baseline seeded tenant=${stateKey} active=${activeNow.length} — skip notifikasi massal`
+            );
+            return;
+        }
+
         // Detect login/logout events
         const loginUsers = activeNow.filter(user => !lastActivePPPoE.includes(user));
         const logoutUsers = lastActivePPPoE.filter(user => !activeNow.includes(user));
+
+        if (loginUsers.length > MAX_NOTIFY_BURST || logoutUsers.length > MAX_NOTIFY_BURST) {
+            lastActiveByTenant.set(stateKey, activeNow);
+            logger.warn(
+                `📊 PPPoE burst tenant=${stateKey} login=${loginUsers.length} logout=${logoutUsers.length} — reseeding, skip WA`
+            );
+            return;
+        }
 
         // Handle login notifications
         if (loginUsers.length > 0 && settings.loginNotifications) {

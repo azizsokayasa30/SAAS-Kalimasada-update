@@ -100,6 +100,9 @@ router.get('/', async (req, res) => {
 
 router.get('/api/progress-badge', async (req, res) => {
   try {
+    if (String(process.env.SKIP_SIDEBAR_BADGES || '').trim() === '1') {
+      return res.json({ success: true, count: 0, paused: true });
+    }
     const count = await countUnreadTroubleProgress();
     res.json({ success: true, count });
   } catch (error) {

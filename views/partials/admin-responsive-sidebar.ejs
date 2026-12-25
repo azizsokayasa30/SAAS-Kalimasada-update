@@ -915,26 +915,42 @@ document.addEventListener('DOMContentLoaded', function () {
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 
-:root {
+:root,
+html[data-theme="dark"] {
     --sb-bg: #0f172a;
     --sb-border: #1e293b;
     --sb-item-hover: #1e293b;
     --sb-item-active: #2563eb;
     --sb-item-active-border: #3b82f6;
     --sb-text: #f8fafc;
-    --sb-muted: #94a3b8;
-    --sb-subtle: #64748b;
+    --sb-muted: #cbd5e1;
+    --sb-subtle: #94a3b8;
     --sb-primary: #3b82f6;
     --sb-radius: 8px;
+    --sb-footer-bg: #0a1120;
+}
+
+html[data-theme="light"] {
+    --sb-bg: #f8fbff;
+    --sb-border: #dbe7f5;
+    --sb-item-hover: #e8f2ff;
+    --sb-item-active: #2563eb;
+    --sb-item-active-border: #3b82f6;
+    --sb-text: #0f172a;
+    --sb-muted: #334155;
+    --sb-subtle: #64748b;
+    --sb-primary: #2563eb;
+    --sb-radius: 8px;
+    --sb-footer-bg: #f1f5f9;
 }
 
 /* Mobile Navbar */
 .sb-mobile-navbar {
     position: fixed; top: 0; left: 0; right: 0; z-index: 1001;
     padding: 10px 16px;
-    background: #0f172a;
+    background: var(--sb-bg);
     border-bottom: 1px solid var(--sb-border);
-    box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
 .sb-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.3); z-index: 999; opacity: 0; visibility: hidden; pointer-events: none; transition: 0.3s; backdrop-filter: blur(2px); }
@@ -961,7 +977,8 @@ document.addEventListener('DOMContentLoaded', function () {
 
 .sb-nav { flex: 1; padding: 8px; overflow-y: auto; }
 .sb-section { margin-bottom: 16px; }
-.sb-section-title { font-size: 11px; font-weight: 600; color: var(--sb-subtle); text-transform: uppercase; letter-spacing: 0.08em; padding: 0 12px; margin-bottom: 4px; }
+.sb-section-title { font-size: 11px; font-weight: 650; color: var(--sb-subtle); text-transform: uppercase; letter-spacing: 0.04em; padding: 0 12px; margin-bottom: 4px; }
+.sb-item-text { text-transform: none; letter-spacing: 0; font-weight: 500; }
 .sb-section-title.sb-collapsible { display: flex; justify-content: space-between; align-items: center; cursor: pointer; padding: 6px 12px; border-radius: var(--sb-radius); transition: all 150ms; outline: none; }
 .sb-section-title.sb-collapsible:hover { background: var(--sb-item-hover); color: var(--sb-muted); }
 .sb-chevron { font-size: 10px; transition: transform 200ms; }
@@ -972,11 +989,11 @@ document.addEventListener('DOMContentLoaded', function () {
 .sb-app-switcher-btn:hover { border-color: #bfdbfe; }
 .sb-app-current { display: flex; align-items: center; gap: 8px; }
 .sb-app-current i { font-size: 14px; color: var(--sb-primary); }
-.sb-app-dropdown { display: none; position: absolute; top: calc(100% + 4px); left: 0; right: 0; background: #fff; border: 1px solid var(--sb-border); border-radius: var(--sb-radius); box-shadow: 0 4px 12px rgba(0,0,0,0.08); z-index: 20; padding: 4px; }
+.sb-app-dropdown { display: none; position: absolute; top: calc(100% + 4px); left: 0; right: 0; background: var(--sb-bg); border: 1px solid var(--sb-border); border-radius: var(--sb-radius); box-shadow: 0 4px 12px rgba(15,23,42,0.12); z-index: 20; padding: 4px; }
 .sb-app-dropdown.show { display: block; }
 .sb-app-option { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 6px; color: var(--sb-muted); font-size: 13px; font-weight: 500; text-decoration: none; transition: all 150ms; }
 .sb-app-option:hover { background: var(--sb-item-hover); color: var(--sb-text); text-decoration: none; }
-.sb-app-option.active { color: var(--sb-primary); background: #eff6ff; }
+.sb-app-option.active { color: var(--sb-primary); background: rgba(37, 99, 235, 0.1); }
 .sb-app-option i { font-size: 14px; }
 
 /* Sidebar Items */
@@ -991,37 +1008,55 @@ document.addEventListener('DOMContentLoaded', function () {
 
 .sb-count-badge {
     margin-left: auto;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border-radius: 99px;
-    background: #ef4444;
-    color: #fff;
-    font-size: 10px;
-    font-weight: 700;
+    min-width: 22px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: #e11d48 !important;
+    color: #ffffff !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.95);
+    box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.2), 0 2px 6px rgba(225, 29, 72, 0.3);
+    font-size: 10.5px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     line-height: 1;
     flex-shrink: 0;
+    text-transform: none !important;
+    vertical-align: middle;
+    animation: sbNotifPulse 2.2s ease-in-out infinite;
 }
 .sb-item.active .sb-count-badge {
-    background: #fff;
-    color: #dc2626;
+    background: #ffffff !important;
+    color: #e11d48 !important;
+    border-color: #fecdd3;
+    box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.15);
+    animation: none;
 }
 .sb-section-title .sb-count-badge {
-    margin-left: 0;
-    margin-right: 6px;
+    margin-left: 8px;
+    margin-right: 8px;
 }
 .sb.collapsed .sb-count-badge {
     position: absolute;
-    top: 4px;
-    right: 6px;
+    top: 2px;
+    right: 4px;
     min-width: 16px;
     height: 16px;
     font-size: 9px;
     padding: 0 4px;
     margin: 0;
+    animation: none;
+}
+@keyframes sbNotifPulse {
+    0%, 100% { transform: scale(1); box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.2), 0 2px 6px rgba(225, 29, 72, 0.3); }
+    50% { transform: scale(1.06); box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.28), 0 3px 8px rgba(225, 29, 72, 0.38); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .sb-count-badge { animation: none; }
 }
 
 
@@ -1099,6 +1134,6 @@ document.addEventListener('DOMContentLoaded', function () {
   })() %>;
 </script>
 <script src="/js/admin-session-timeout.js?v=1" defer></script>
-<script src="/js/admin-trouble-badge.js?v=4" defer></script>
-<script src="/js/install-progress-badge.js?v=3" defer></script>
-<script src="/js/finance-badge.js?v=1" defer></script>
+<script src="/js/admin-trouble-badge.js?v=5" defer></script>
+<script src="/js/install-progress-badge.js?v=4" defer></script>
+<script src="/js/finance-badge.js?v=2" defer></script>

@@ -195,6 +195,7 @@ router.post('/login', async (req, res) => {
                     return tenantStore.updateTenantAdminCredentials(tenant.id, {
                         admin_username: adminUsername,
                         admin_password: hashed,
+                        admin_password_plain: inputPass,
                     });
                 }).catch((err) => logger.warn(`[SECURITY] gagal menyimpan hash password admin: ${err.message}`));
             }

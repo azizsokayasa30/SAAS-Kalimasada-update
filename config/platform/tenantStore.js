@@ -1122,7 +1122,21 @@ async function updateTenant(id, data) {
  * jadi perubahan ini langsung berlaku untuk login.
  * Jika admin_password dikosongkan, password lama dipertahankan.
  */
-async function updateTenantAdminCredentials(id, { admin_username, admin_password } = {}) {
+function isBcryptHashValue(value) {
+    return /^\$2[aby]\$\d{2}\$/.test(String(value || ''));
+}
+
+function resolveDisplayPassword(settings = {}, incomingPlain = '') {
+    const incoming = String(incomingPlain || '').trim();
+    if (incoming && !isBcryptHashValue(incoming)) return incoming;
+    const storedPlain = String(settings.admin_password_plain || '').trim();
+    if (storedPlain && !isBcryptHashValue(storedPlain)) return storedPlain;
+    const stored = String(settings.admin_password || '').trim();
+    if (stored && !isBcryptHashValue(stored)) return stored;
+    return '';
+}
+
+async function updateTenantAdminCredentials(id, { admin_username, admin_password, admin_password_plain } = {}) {
     const tenant = await getTenantById(id);
     if (!tenant) throw new Error('Tenant tidak ditemukan.');
 
@@ -1134,13 +1148,19 @@ async function updateTenantAdminCredentials(id, { admin_username, admin_password
         }
     );
 
+    const displayPassword = resolveDisplayPassword(
+        tenant.settings || {},
+        admin_password_plain || admin_password
+    );
+
     const settings = {
         ...(tenant.settings || {}),
         admin_username: creds.admin_username,
         admin_password: creds.admin_password,
     };
+    if (displayPassword) settings.admin_password_plain = displayPassword;
     await updateTenantSettings(id, settings);
-    return creds;
+    return { ...creds, admin_password_plain: displayPassword };
 }
 
 async function suspendTenant(id, reason = 'Suspended by Super Admin') {

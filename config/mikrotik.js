@@ -23,13 +23,37 @@ const MIN_MONITOR_INTERVAL_MS = 10 * 1000;
 const routerConnections = new Map();
 // Serialize concurrent connect attempts per router (hindari reconnect storm)
 const routerConnectLocks = new Map();
+// Backoff setelah gagal connect — cegah storm timeout ke router offline
+const routerBackoffUntil = new Map();
+const ROUTER_CONNECT_BACKOFF_MS = 5 * 60 * 1000;
+let mikrotikGlobalConnectInFlight = 0;
+const MIKROTIK_GLOBAL_CONNECT_MAX = Math.max(
+    1,
+    Math.min(4, parseInt(process.env.MIKROTIK_GLOBAL_CONNECT_MAX || '3', 10) || 3)
+);
+
+async function withGlobalMikrotikConnectLimit(fn) {
+    while (mikrotikGlobalConnectInFlight >= MIKROTIK_GLOBAL_CONNECT_MAX) {
+        await new Promise((r) => setTimeout(r, 50));
+    }
+    mikrotikGlobalConnectInFlight += 1;
+    try {
+        return await fn();
+    } finally {
+        mikrotikGlobalConnectInFlight = Math.max(0, mikrotikGlobalConnectInFlight - 1);
+    }
+}
 
 // node-routeros: options.timeout is in SECONDS (socket.setTimeout(timeout * 1000)).
 // Historically this codebase passed 10000 intending "10s ms" — that became ~2.7h idle timeout
 // and made failed connects hang until OS/proxy gave up (flaky "tes koneksi").
-const ROUTEROS_API_TIMEOUT_SEC = 15;
-const POOL_HEALTH_TIMEOUT_MS = 8000;
-const CONNECT_HARD_TIMEOUT_MS = 20000;
+const _mikrotikLightMode =
+    String(process.env.SKIP_HEAVY_MONITORS || '').trim() === '1' ||
+    String(process.env.MIKROTIK_FAST_FAIL || '').trim() === '1';
+const ROUTEROS_API_TIMEOUT_SEC = _mikrotikLightMode ? 5 : 15;
+// Light mode: 1.5s terlalu agresif — Dell sehat sering kena false backoff 5 menit.
+const POOL_HEALTH_TIMEOUT_MS = _mikrotikLightMode ? 4000 : 8000;
+const CONNECT_HARD_TIMEOUT_MS = _mikrotikLightMode ? 4000 : 20000;
 
 function getRouterApiPassword(routerObj) {
     // Prefer API password column; secret is legacy/RADIUS-adjacent and must not win over password
@@ -417,6 +441,14 @@ async function getMikrotikConnectionForRouter(routerObj) {
     const routerKey = `${routerObj.id}_${host}_${port}_${user}`;
 
     return withRouterConnectLock(routerKey, async () => {
+        const backoffUntil = routerBackoffUntil.get(routerKey) || 0;
+        if (backoffUntil > Date.now()) {
+            const waitSec = Math.ceil((backoffUntil - Date.now()) / 1000);
+            throw new Error(
+                `Router ${routerObj.id} (${host}:${port}) sedang backoff ${waitSec}s setelah gagal connect sebelumnya`
+            );
+        }
+
         // Cek apakah koneksi sudah ada di pool dan masih aktif
         if (routerConnections.has(routerKey)) {
             const existingConn = routerConnections.get(routerKey);
@@ -429,7 +461,7 @@ async function getMikrotikConnectionForRouter(routerObj) {
                 logger.debug(`[MIKROTIK] Reusing existing connection for router ${routerObj.id} (${host}:${port})`);
                 return existingConn;
             } catch (error) {
-                logger.warn(`[MIKROTIK] Existing connection for router ${routerObj.id} is dead, creating new one: ${error.message}`);
+                logger.warn(`[MIKROTIK] Existing connection for router ${routerObj.id} is dead: ${error.message}`);
                 routerConnections.delete(routerKey);
                 try {
                     if (existingConn && typeof existingConn.close === 'function') {
@@ -437,6 +469,13 @@ async function getMikrotikConnectionForRouter(routerObj) {
                     }
                 } catch (closeError) {
                     // Ignore close error
+                }
+                const msg = String(error && error.message || '');
+                if (/timeout|timed out|EHOSTUNREACH|ECONNREFUSED/i.test(msg)) {
+                    routerBackoffUntil.set(routerKey, Date.now() + ROUTER_CONNECT_BACKOFF_MS);
+                    throw new Error(
+                        `Router ${routerObj.id} (${host}:${port}) pool mati (${msg}); backoff ${Math.round(ROUTER_CONNECT_BACKOFF_MS / 1000)}s`
+                    );
                 }
             }
         }
@@ -448,14 +487,15 @@ async function getMikrotikConnectionForRouter(routerObj) {
         logger.info(`[MIKROTIK] Creating new connection to ${host}:${port} with user ${user}`);
         
         try {
-            const conn = await connectRouterOsApi({
+            const conn = await withGlobalMikrotikConnectLimit(() => connectRouterOsApi({
                 host,
                 port,
                 user,
                 password,
                 keepalive: true
-            });
+            }));
             logger.info(`[MIKROTIK] ✓ Successfully connected to ${host}:${port}`);
+            routerBackoffUntil.delete(routerKey);
             
             routerConnections.set(routerKey, conn);
             
@@ -475,11 +515,13 @@ async function getMikrotikConnectionForRouter(routerObj) {
             
             return conn;
         } catch (connectError) {
+            routerBackoffUntil.set(routerKey, Date.now() + ROUTER_CONNECT_BACKOFF_MS);
             const code = resolveSocketErrorCode(connectError);
             logger.error(
                 `[MIKROTIK] ✗ Failed to connect to ${host}:${port}:`,
                 connectError.message || code || connectError,
-                code ? `(${code})` : ''
+                code ? `(${code})` : '',
+                `(backoff ${Math.round(ROUTER_CONNECT_BACKOFF_MS / 1000)}s)`
             );
             throw new Error(formatMikrotikConnectError(host, port, connectError));
         }
@@ -1177,7 +1219,14 @@ async function collectMikrotikPppActiveSessionsByLoginMap(options = {}) {
         return byLogin;
     }
 
-    const results = await Promise.all(routers.map((r) => fetchActiveForRouter(r)));
+    // Jangan Promise.all ke semua NAS — 20+ connect paralel mengunci event loop → nginx 502.
+    const CONCURRENCY = Math.max(1, Math.min(3, parseInt(process.env.MIKROTIK_PPP_CONCURRENCY || '2', 10) || 2));
+    const results = [];
+    for (let i = 0; i < routers.length; i += CONCURRENCY) {
+        const chunk = routers.slice(i, i + CONCURRENCY);
+        const chunkRows = await Promise.all(chunk.map((r) => fetchActiveForRouter(r)));
+        results.push(...chunkRows);
+    }
     for (const active of results) {
         for (const row of active) mergeRow(row);
     }
@@ -1187,7 +1236,10 @@ async function collectMikrotikPppActiveSessionsByLoginMap(options = {}) {
 // Fungsi untuk mendapatkan active PPPoE connections dari RADIUS (BUKAN hotspot voucher DAN BUKAN member hotspot)
 async function getActivePPPoEConnectionsRadius(options = {}) {
     const forceRefresh = options.forceRefresh === true;
-    const skipMikrotik = options.skipMikrotik === true;
+    const skipMikrotikEnv =
+        String(process.env.SKIP_MIKROTIK_PPP_SCAN || '').trim() === '1' ||
+        String(process.env.SKIP_HEAVY_MONITORS || '').trim() === '1';
+    const skipMikrotik = options.skipMikrotik === true || (options.skipMikrotik !== false && skipMikrotikEnv);
     const cacheKey = scopedRadiusCacheKey(
         skipMikrotik ? ACTIVE_RADIUS_SESSIONS_RADACCT_CACHE_BASE : ACTIVE_RADIUS_SESSIONS_CACHE_BASE
     );
@@ -1501,7 +1553,9 @@ async function fetchActivePppoeLoginNamesSetWithUptimeMapUncached(options = {}) 
         try {
             active = await getActivePPPoEConnectionsRadius({
                 mikrotikTimeoutMs: options.mikrotikTimeoutMs,
-                forceRefresh: options.forceRefresh === true
+                forceRefresh: options.forceRefresh === true,
+                // Network-map boleh scan Mikrotik meski SKIP_HEAVY (monitor boot tetap hemat).
+                skipMikrotik: options.skipMikrotik
             });
             // Array (termasuk kosong) = poll selesai; null/undefined = sumber tidak valid
             pollOk = Array.isArray(active);
@@ -1520,10 +1574,23 @@ async function fetchActivePppoeLoginNamesSetWithUptimeMapUncached(options = {}) 
                 if (disp) uptimeByLogin[n] = disp;
             }
         }
-        // Jika 0 sesi aktif: bedakan "semua offline" vs "gagal cek" lewat tanda sumber Mikrotik.
-        // getActivePPPoEConnectionsRadius sering mengembalikan [] saat NAS timeout — anggap tidak valid
-        // hanya jika benar-benar tidak ada koneksi sama sekali (lihat helper di bawah via ok flag mapping).
-        return { names: set, uptimeByLogin, ok: pollOk };
+        // Jika 0 sesi aktif: bedakan "semua offline" vs "gagal cek".
+        // getActivePPPoEConnectionsRadius sering mengembalikan [] saat NAS timeout / SKIP_HEAVY
+        // + radacct kosong — jangan anggap poll sukses (okal false → map tidak merah massal).
+        const skipMikrotikEffective =
+            options.skipMikrotik === true ||
+            (options.skipMikrotik !== false &&
+                (String(process.env.SKIP_MIKROTIK_PPP_SCAN || '').trim() === '1' ||
+                    String(process.env.SKIP_HEAVY_MONITORS || '').trim() === '1'));
+        let ok = pollOk;
+        if (ok && set.size === 0 && skipMikrotikEffective) {
+            ok = false;
+        }
+        // Scan Mikrotik dipaksa tapi hasil 0: kemungkinan semua NAS gagal → jangan merah massal.
+        if (ok && set.size === 0 && options.skipMikrotik === false) {
+            ok = false;
+        }
+        return { names: set, uptimeByLogin, ok };
     }
 
     const uptimeByLogin = Object.create(null);
@@ -1627,7 +1694,8 @@ async function getActivePppoeLoginNamesSetWithUptimeMap(options = {}) {
             const value = await fetchActivePppoeLoginNamesSetWithUptimeMapUncached({
                 namesOnly,
                 mikrotikTimeoutMs: options.mikrotikTimeoutMs,
-                forceRefresh
+                forceRefresh,
+                skipMikrotik: options.skipMikrotik
             });
             _activePppoeCacheByTenant.set(cacheKey, { at: Date.now(), value });
             return value;
@@ -3699,18 +3767,6 @@ async function getResourceInfoForRouter(routerObj = null) {
             return { success: false, message: 'Resource router tidak ditemukan', data: null };
         }
         
-        // Debug: Log semua field yang tersedia dari Mikrotik (hanya sekali per router)
-        if (routerObj && routerObj.id) {
-            logger.info(`[TEMP DEBUG] Router ${routerObj.name} (${routerObj.nas_ip}) - All resource fields:`, Object.keys(resources).sort());
-            // Log semua nilai yang mungkin terkait temperature
-            Object.keys(resources).forEach(key => {
-                const val = resources[key];
-                if (typeof val !== 'undefined' && val !== null && String(val).toLowerCase().includes('temp')) {
-                    logger.info(`[TEMP DEBUG] Potential temp field: ${key} = ${val}`);
-                }
-            });
-        }
-
         // Get connection untuk mengambil data tambahan (identity, routerboard, interfaces)
         // Buat koneksi sekali dan gunakan untuk semua operasi
         let conn = null;
@@ -5300,23 +5356,99 @@ async function runLegacyPppoeWaCheck(tenantId) {
                 logger.error(`Error in PPPoE monitoring: ${error.message}`);
             }
 }
+function buildMainInterfaceCandidates(preferred) {
+    const p = String(preferred || 'ether1').trim();
+    const key = p.toLowerCase().replace(/\s+/g, '').replace(/sfp-sfpplus/g, 'sfp+').replace(/sfpplus/g, 'sfp+');
+    const out = [];
+    const add = (v) => {
+        if (v && !out.includes(v)) out.push(v);
+    };
+    add(p);
+    // ether1 dulu; SFP hanya cadangan (Dell tanpa ether1-ISP).
+    if (key === 'ether1-isp' || key === 'ether1' || (key.includes('isp') && key.includes('ether1'))) {
+        add('ether1-ISP');
+        add('ether1');
+        add('SFP+1');
+        add('sfp-sfpplus1');
+    }
+    if (key === 'sfp+1' || key === 'sfp-sfpplus1' || key === 'sfpplus1') {
+        add('SFP+1');
+        add('sfp-sfpplus1');
+    }
+    if (key === 'sfp+2' || key === 'sfp-sfpplus2' || key === 'sfpplus2') {
+        add('SFP+2');
+        add('sfp-sfpplus2');
+    }
+    return out;
+}
+
 // Fungsi untuk mendapatkan traffic interface
 async function getInterfaceTraffic(interfaceName = 'ether1') {
     try {
         const conn = await getMikrotikConnection();
         if (!conn) return { rx: 0, tx: 0 };
-        const res = await conn.write('/interface/monitor-traffic', [
-            `=interface=${interfaceName}`,
-            '=once='
-        ]);
-        if (!res || !res[0]) return { rx: 0, tx: 0 };
-        // RX/TX dalam bps
-        return {
-            rx: res[0]['rx-bits-per-second'] || 0,
-            tx: res[0]['tx-bits-per-second'] || 0
-        };
+
+        let existingNames = [];
+        try {
+            const ifaces = await conn.write('/interface/print');
+            existingNames = (Array.isArray(ifaces) ? ifaces : [])
+                .map((i) => (i && i.name != null ? String(i.name).trim() : ''))
+                .filter((n) => n && !n.startsWith('<'));
+        } catch (_) {
+            /* lanjut coba nama kandidat */
+        }
+        const byKey = new Map(
+            existingNames.map((n) => [
+                n.toLowerCase().replace(/\s+/g, '').replace(/sfp-sfpplus/g, 'sfp+').replace(/sfpplus/g, 'sfp+'),
+                n
+            ])
+        );
+
+        const tryNames = [];
+        for (const cand of buildMainInterfaceCandidates(interfaceName)) {
+            const hit =
+                byKey.get(
+                    cand.toLowerCase().replace(/\s+/g, '').replace(/sfp-sfpplus/g, 'sfp+').replace(/sfpplus/g, 'sfp+')
+                ) || cand;
+            if (!tryNames.includes(hit)) tryNames.push(hit);
+        }
+        if (existingNames.length) {
+            const sfp = existingNames.find((n) => /^sfp\+/i.test(n) || /^sfp-sfpplus/i.test(n));
+            const eth = existingNames.find((n) => /^ether\d+/i.test(n));
+            if (sfp && !tryNames.includes(sfp)) tryNames.push(sfp);
+            if (eth && !tryNames.includes(eth)) tryNames.push(eth);
+        }
+
+        let lastError = null;
+        let zeroHit = null;
+        for (const name of tryNames) {
+            try {
+                const res = await conn.write('/interface/monitor-traffic', [
+                    `=interface=${name}`,
+                    '=once='
+                ]);
+                if (!res || !res[0]) continue;
+                const hit = {
+                    rx: res[0]['rx-bits-per-second'] || 0,
+                    tx: res[0]['tx-bits-per-second'] || 0,
+                    interface: name
+                };
+                const rxN = Number(hit.rx) || 0;
+                const txN = Number(hit.tx) || 0;
+                if (rxN > 0 || txN > 0 || tryNames.length === 1) return hit;
+                if (!zeroHit) zeroHit = hit;
+            } catch (err) {
+                lastError = err;
+            }
+        }
+        if (zeroHit) return zeroHit;
+        logger.warn(
+            `Interface traffic: tidak ada kandidat cocok untuk "${interfaceName}"` +
+                (lastError ? ` (${lastError.message})` : '')
+        );
+        return { rx: 0, tx: 0 };
     } catch (error) {
-        logger.error('Error getting interface traffic:', error.message, error);
+        logger.warn('Error getting interface traffic:', error.message);
         return { rx: 0, tx: 0 };
     }
 }

@@ -15,7 +15,8 @@ class OltSyncScheduler {
         if (this.started) return;
         this.started = true;
         oltQueueWorker.start();
-        this.task = cron.schedule('* * * * *', async () => {
+        // Setiap 5 menit — cron tiap menit sebelumnya ikut naikkan CPU.
+        this.task = cron.schedule('*/5 * * * *', async () => {
             try {
                 const queued = await this.repository.enqueueDueJobs();
                 if (queued > 0) {

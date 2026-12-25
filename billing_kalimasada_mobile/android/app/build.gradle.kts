@@ -48,7 +48,9 @@ android {
         versionName = flutter.versionName
     }
 
-    // Dua APK bisa terpasang bersamaan di HP: lokal + production.
+    // Flavor local pakai suffix supaya bisa dipasang bareng production di HP yang sama.
+    // Flavor production JANGAN pakai applicationIdSuffix (.prod dsb) — harus sama
+    // dengan package di lapangan: com.example.billing_kalimasada_mobile (OTA update).
     flavorDimensions += "env"
     productFlavors {
         create("local") {
@@ -58,8 +60,20 @@ android {
         }
         create("production") {
             dimension = "env"
-            applicationIdSuffix = ".prod"
+            // JANGAN set applicationIdSuffix di sini.
             // Nama app dari res/values/strings.xml (bisa diubah panel management)
+        }
+    }
+
+    // Guard: gagalkan build production jika ada yang mengembalikan suffix .prod
+    afterEvaluate {
+        val prod = productFlavors.findByName("production")
+        val suffix = prod?.applicationIdSuffix?.trim().orEmpty()
+        if (suffix.isNotEmpty()) {
+            throw GradleException(
+                "Flavor production tidak boleh punya applicationIdSuffix ('$suffix'). " +
+                    "OTA update butuh package com.example.billing_kalimasada_mobile tanpa suffix."
+            )
         }
     }
 

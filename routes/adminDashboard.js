@@ -465,10 +465,8 @@ router.get('/dashboard/api/baileys-status', adminAuth, async (req, res) => {
     }
     const registry = require('../config/baileys-session-registry');
     const alert = await registry.getDashboardAlertForTenant(tenantId);
-    if (alert && !alert.connected && alert.hasCreds) {
-      // Dorong reconnect otomatis saat admin membuka dashboard
-      registry.connect(tenantId).catch(() => {});
-    }
+    // Jangan auto-connect Baileys dari dashboard — memicu decrypt storm & HTTP 502.
+    // Connect hanya dari halaman WhatsApp Settings (manual).
     return res.json({
       success: true,
       applicable: !!alert,
@@ -634,6 +632,9 @@ router.get('/dashboard/api/notifications', adminAuth, async (req, res) => {
 /** Badge + stamp tanpa reconcile — untuk update realtime. */
 router.get('/dashboard/api/notifications/pulse', adminAuth, async (req, res) => {
   try {
+    if (String(process.env.SKIP_SIDEBAR_BADGES || '').trim() === '1') {
+      return res.json({ success: true, badge: 0, stamp: '', paused: true });
+    }
     const tenantId = resolveRequestTenantId(req);
     const pulse = await billingManager.getAdminNotificationPulse(tenantId);
     return res.json({
@@ -649,6 +650,10 @@ router.get('/dashboard/api/notifications/pulse', adminAuth, async (req, res) => 
 
 /** SSE: dorong klien segera setelah notifikasi baru masuk. */
 router.get('/dashboard/api/notifications/stream', adminAuth, (req, res) => {
+  if (String(process.env.SKIP_SIDEBAR_BADGES || '').trim() === '1') {
+    res.status(204).end();
+    return;
+  }
   try {
     if (req.socket) {
       req.socket.setTimeout(0);

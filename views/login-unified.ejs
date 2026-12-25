@@ -9,50 +9,67 @@
     <%- include('partials/theme-head') %>
     <style>
         :root {
-            --bg: #07111f;
-            --panel: rgba(255, 255, 255, .94);
-            --ink: #0f172a;
-            --muted: #64748b;
-            --line: rgba(148, 163, 184, .28);
-            --primary: #0ea5e9;
-            --primary-dark: #0369a1;
-            --accent: #22c55e;
-            --warning: #f59e0b;
+            --login-primary: #0ea5e9;
+            --login-primary-dark: #0369a1;
+            --login-accent: #22c55e;
+            --login-warning: #f59e0b;
         }
 
         * { box-sizing: border-box; }
 
-        /* Login page: kunci background gelap — jangan kena override tema light global. */
-        html[data-theme='light'] body,
-        html[data-theme='dark'] body,
-        html body {
+        body {
             position: relative;
             min-height: 100vh;
             margin: 0;
-            color: #e2e8f0 !important;
             font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-            background:
-                radial-gradient(circle at top left, rgba(14, 165, 233, .16), transparent 30rem),
-                radial-gradient(circle at bottom right, rgba(34, 197, 94, .10), transparent 28rem),
-                #0b2235 !important;
+            transition: background .25s ease, color .25s ease;
         }
 
-        body::before {
-            content: "";
-            position: fixed;
-            inset: 0;
-            z-index: 0;
-            pointer-events: none;
-            background: url('/img/login-smart-work.svg') center / cover no-repeat;
-            opacity: .78;
-        }
-
+        body::before,
         body::after {
             content: "";
             position: fixed;
             inset: 0;
             z-index: 0;
             pointer-events: none;
+        }
+
+        /* ── Light theme ── */
+        html[data-theme='light'] body {
+            color: #0f172a !important;
+            background:
+                radial-gradient(circle at 15% 20%, rgba(14, 165, 233, .14), transparent 42%),
+                radial-gradient(circle at 85% 75%, rgba(34, 197, 94, .08), transparent 38%),
+                linear-gradient(160deg, #f0f9ff 0%, #f8fafc 55%, #eef2f7 100%) !important;
+        }
+
+        html[data-theme='light'] body::before {
+            background-image: radial-gradient(rgba(14, 165, 233, .16) 1px, transparent 1px);
+            background-size: 28px 28px;
+            opacity: .45;
+        }
+
+        html[data-theme='light'] body::after {
+            background:
+                radial-gradient(ellipse 55% 40% at 12% 88%, rgba(14, 165, 233, .08), transparent),
+                radial-gradient(ellipse 45% 35% at 90% 10%, rgba(34, 197, 94, .06), transparent);
+        }
+
+        /* ── Dark theme ── */
+        html[data-theme='dark'] body {
+            color: #e2e8f0 !important;
+            background:
+                radial-gradient(circle at top left, rgba(14, 165, 233, .16), transparent 30rem),
+                radial-gradient(circle at bottom right, rgba(34, 197, 94, .10), transparent 28rem),
+                #0b2235 !important;
+        }
+
+        html[data-theme='dark'] body::before {
+            background: url('/img/login-smart-work.svg') center / cover no-repeat;
+            opacity: .78;
+        }
+
+        html[data-theme='dark'] body::after {
             background:
                 linear-gradient(90deg, rgba(7, 17, 31, .55), rgba(7, 17, 31, .18) 48%, rgba(8, 47, 73, .28)),
                 radial-gradient(circle at 72% 30%, rgba(14, 165, 233, .08), transparent 24rem);
@@ -74,12 +91,23 @@
         .hero {
             padding: clamp(14px, 2.4vw, 22px);
             border-radius: 28px;
-            color: #fff !important;
             text-shadow: none;
+            backdrop-filter: blur(10px);
+            transition: background .25s ease, border-color .25s ease, box-shadow .25s ease;
+        }
+
+        html[data-theme='light'] .hero {
+            color: #0f172a !important;
+            background: rgba(255, 255, 255, .72);
+            border: 1px solid rgba(148, 163, 184, .22);
+            box-shadow: 0 18px 48px rgba(15, 23, 42, .08);
+        }
+
+        html[data-theme='dark'] .hero {
+            color: #fff !important;
             background: rgba(7, 17, 31, .62);
             border: 1px solid rgba(255, 255, 255, .12);
             box-shadow: 0 18px 48px rgba(2, 6, 23, .28);
-            backdrop-filter: blur(10px);
         }
 
         .eyebrow {
@@ -87,19 +115,28 @@
             align-items: center;
             gap: 8px;
             padding: 8px 12px;
-            border: 1px solid rgba(255, 255, 255, .28);
             border-radius: 999px;
-            background: rgba(15, 23, 42, .45);
-            color: #f8fafc !important;
             font-size: .82rem;
             font-weight: 650;
             letter-spacing: .04em;
             text-transform: uppercase;
         }
 
-        .eyebrow i {
-            color: #7dd3fc !important;
+        html[data-theme='light'] .eyebrow {
+            border: 1px solid rgba(14, 165, 233, .28);
+            background: rgba(14, 165, 233, .1);
+            color: #0369a1 !important;
         }
+
+        html[data-theme='light'] .eyebrow i { color: #0284c7 !important; }
+
+        html[data-theme='dark'] .eyebrow {
+            border: 1px solid rgba(255, 255, 255, .28);
+            background: rgba(15, 23, 42, .45);
+            color: #f8fafc !important;
+        }
+
+        html[data-theme='dark'] .eyebrow i { color: #7dd3fc !important; }
 
         .hero h1 {
             max-width: 720px;
@@ -108,19 +145,22 @@
             line-height: 1.02;
             font-weight: 750;
             letter-spacing: -.05em;
-            color: #ffffff !important;
         }
+
+        html[data-theme='light'] .hero h1 { color: #0f172a !important; }
+        html[data-theme='dark'] .hero h1 { color: #ffffff !important; }
 
         .hero p {
             max-width: 620px;
             margin: 0;
-            color: #f1f5f9 !important;
             font-size: clamp(1rem, 2vw, 1.16rem);
             line-height: 1.75;
             font-weight: 450;
-            text-shadow: none;
             opacity: 1 !important;
         }
+
+        html[data-theme='light'] .hero p { color: #475569 !important; }
+        html[data-theme='dark'] .hero p { color: #f1f5f9 !important; }
 
         .motivation {
             display: grid;
@@ -134,11 +174,20 @@
             gap: 12px;
             align-items: flex-start;
             padding: 16px;
-            border: 1px solid rgba(255, 255, 255, .22);
             border-radius: 20px;
+            backdrop-filter: blur(14px);
+        }
+
+        html[data-theme='light'] .motivation-card {
+            border: 1px solid rgba(14, 165, 233, .16);
+            background: rgba(255, 255, 255, .82);
+            box-shadow: 0 8px 24px rgba(15, 23, 42, .06);
+        }
+
+        html[data-theme='dark'] .motivation-card {
+            border: 1px solid rgba(255, 255, 255, .22);
             background: rgba(15, 23, 42, .55);
             box-shadow: 0 14px 34px rgba(0, 0, 0, .18);
-            backdrop-filter: blur(14px);
         }
 
         .motivation-card i {
@@ -149,33 +198,57 @@
             justify-content: center;
             flex: 0 0 34px;
             border-radius: 12px;
+        }
+
+        html[data-theme='light'] .motivation-card i {
+            background: rgba(14, 165, 233, .12);
+            color: #0284c7 !important;
+        }
+
+        html[data-theme='dark'] .motivation-card i {
             background: rgba(14, 165, 233, .22);
             color: #7dd3fc !important;
         }
 
         .motivation-card strong {
             display: block;
-            color: #ffffff !important;
             font-weight: 700;
             margin-bottom: 2px;
         }
 
+        html[data-theme='light'] .motivation-card strong { color: #0f172a !important; }
+        html[data-theme='dark'] .motivation-card strong { color: #ffffff !important; }
+
         .motivation-card span {
-            color: #e2e8f0 !important;
             line-height: 1.55;
             font-size: .94rem;
             font-weight: 400;
         }
 
+        html[data-theme='light'] .motivation-card span { color: #64748b !important; }
+        html[data-theme='dark'] .motivation-card span { color: #e2e8f0 !important; }
+
         .login-card {
             position: relative;
             overflow: hidden;
             width: 100%;
-            border: 1px solid rgba(255, 255, 255, .62);
             border-radius: 30px;
-            background: var(--panel) !important;
-            color: var(--ink) !important;
+            transition: background .25s ease, border-color .25s ease, box-shadow .25s ease;
+        }
+
+        html[data-theme='light'] .login-card {
+            border: 1px solid rgba(148, 163, 184, .28);
+            background: #ffffff !important;
+            color: #0f172a !important;
+            box-shadow: 0 24px 64px rgba(15, 23, 42, .1);
+        }
+
+        html[data-theme='dark'] .login-card {
+            border: 1px solid rgba(255, 255, 255, .12);
+            background: rgba(30, 41, 59, .92) !important;
+            color: #f1f5f9 !important;
             box-shadow: 0 28px 80px rgba(2, 6, 23, .38);
+            backdrop-filter: blur(18px);
         }
 
         .login-card::before {
@@ -183,7 +256,7 @@
             position: absolute;
             inset: 0 0 auto;
             height: 7px;
-            background: linear-gradient(90deg, var(--primary), var(--accent), var(--warning));
+            background: linear-gradient(90deg, var(--login-primary), var(--login-accent), var(--login-warning));
         }
 
         .login-inner {
@@ -204,9 +277,17 @@
             align-items: center;
             justify-content: center;
             border-radius: 18px;
-            background: #fff;
-            border: 1px solid var(--line);
             box-shadow: 0 12px 28px rgba(15, 23, 42, .08);
+        }
+
+        html[data-theme='light'] .brand-logo {
+            background: #fff;
+            border: 1px solid rgba(148, 163, 184, .28);
+        }
+
+        html[data-theme='dark'] .brand-logo {
+            background: rgba(255, 255, 255, .96);
+            border: 1px solid rgba(255, 255, 255, .2);
         }
 
         .brand-logo img {
@@ -217,80 +298,104 @@
 
         .brand-title {
             margin: 0;
-            color: var(--ink) !important;
             font-size: 1.18rem;
             font-weight: 750;
             letter-spacing: -.035em;
         }
 
+        html[data-theme='light'] .brand-title { color: #0f172a !important; }
+        html[data-theme='dark'] .brand-title { color: #f8fafc !important; }
+
         .brand-subtitle {
             margin: 2px 0 0;
-            color: var(--muted) !important;
             font-size: .86rem;
             font-weight: 450;
         }
 
-        .login-heading {
-            margin-bottom: 22px;
-        }
+        html[data-theme='light'] .brand-subtitle { color: #64748b !important; }
+        html[data-theme='dark'] .brand-subtitle { color: #94a3b8 !important; }
+
+        .login-heading { margin-bottom: 22px; }
 
         .login-heading h2 {
             margin: 0 0 8px;
-            color: var(--ink) !important;
             font-size: clamp(1.65rem, 3vw, 2.1rem);
             font-weight: 720;
             letter-spacing: -.04em;
         }
 
+        html[data-theme='light'] .login-heading h2 { color: #0f172a !important; }
+        html[data-theme='dark'] .login-heading h2 { color: #f8fafc !important; }
+
         .login-heading p {
             margin: 0;
-            color: var(--muted) !important;
             line-height: 1.6;
             font-weight: 400;
         }
 
+        html[data-theme='light'] .login-heading p { color: #64748b !important; }
+        html[data-theme='dark'] .login-heading p { color: #94a3b8 !important; }
+
         .form-label {
-            color: #334155 !important;
             font-weight: 650;
             font-size: .84rem;
             margin-bottom: 8px;
         }
 
-        .input-wrap {
-            position: relative;
-        }
+        html[data-theme='light'] .form-label { color: #334155 !important; }
+        html[data-theme='dark'] .form-label { color: #cbd5e1 !important; }
+
+        .input-wrap { position: relative; }
 
         .input-wrap i {
             position: absolute;
             left: 16px;
             top: 50%;
             transform: translateY(-50%);
-            color: #94a3b8 !important;
             z-index: 2;
         }
+
+        html[data-theme='light'] .input-wrap i { color: #94a3b8 !important; }
+        html[data-theme='dark'] .input-wrap i { color: #64748b !important; }
 
         .form-control {
             min-height: 52px;
             border-radius: 16px;
-            border: 1.5px solid #dbe4ef;
             padding: 13px 16px 13px 45px;
-            color: var(--ink) !important;
-            background: #fff !important;
             font-weight: 450;
-            transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease;
+            transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease, background .2s ease;
         }
 
-        .form-control::placeholder {
-            color: #a8b3c4 !important;
-            font-weight: 400;
+        html[data-theme='light'] .form-control {
+            border: 1.5px solid #dbe4ef !important;
+            color: #0f172a !important;
+            background: #fff !important;
         }
+
+        html[data-theme='dark'] .form-control {
+            border: 1.5px solid #334155 !important;
+            color: #f1f5f9 !important;
+            background: #0f172a !important;
+        }
+
+        .form-control::placeholder { font-weight: 400; }
+        html[data-theme='light'] .form-control::placeholder { color: #a8b3c4 !important; }
+        html[data-theme='dark'] .form-control::placeholder { color: #64748b !important; }
 
         .form-control:focus {
-            border-color: var(--primary);
-            color: var(--ink) !important;
-            background: #fff !important;
+            border-color: var(--login-primary) !important;
             box-shadow: 0 0 0 5px rgba(14, 165, 233, .14);
             transform: translateY(-1px);
+        }
+
+        html[data-theme='light'] .form-control:focus {
+            color: #0f172a !important;
+            background: #fff !important;
+        }
+
+        html[data-theme='dark'] .form-control:focus {
+            color: #f1f5f9 !important;
+            background: #0f172a !important;
         }
 
         .btn-login {
@@ -303,7 +408,7 @@
             margin-top: 8px;
             border: 0;
             border-radius: 17px;
-            background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+            background: linear-gradient(135deg, var(--login-primary), var(--login-primary-dark));
             color: #fff !important;
             font-weight: 700;
             letter-spacing: -.01em;
@@ -311,9 +416,7 @@
             transition: transform .2s ease, box-shadow .2s ease, filter .2s ease;
         }
 
-        .btn-login * {
-            color: #fff !important;
-        }
+        .btn-login * { color: #fff !important; }
 
         .btn-login:hover {
             color: #fff;
@@ -328,27 +431,79 @@
             box-shadow: none;
         }
 
+        .login-theme-btn {
+            width: 100%;
+            min-height: 44px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            margin-top: 12px;
+            padding: 10px 16px;
+            border-radius: 12px;
+            font-size: .88rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background .2s ease, border-color .2s ease, color .2s ease;
+        }
+
+        html[data-theme='light'] .login-theme-btn {
+            border: 1px solid #cbd5e1;
+            background: transparent;
+            color: #475569;
+        }
+
+        html[data-theme='light'] .login-theme-btn:hover {
+            background: #f1f5f9;
+            border-color: #0ea5e9;
+            color: #0f172a;
+        }
+
+        html[data-theme='dark'] .login-theme-btn {
+            border: 1px solid #334155;
+            background: transparent;
+            color: #94a3b8;
+        }
+
+        html[data-theme='dark'] .login-theme-btn:hover {
+            background: rgba(51, 65, 85, .45);
+            border-color: #0ea5e9;
+            color: #f1f5f9;
+        }
+
+        .login-theme-btn i {
+            font-size: 1rem;
+            transition: transform .3s ease;
+        }
+
         .security-note {
             display: flex;
             gap: 10px;
             margin-top: 18px;
             padding: 13px;
             border-radius: 17px;
-            background: #f8fafc !important;
-            color: #64748b !important;
             font-size: .86rem;
             line-height: 1.5;
             font-weight: 400;
         }
 
+        html[data-theme='light'] .security-note {
+            background: #f8fafc !important;
+            color: #64748b !important;
+        }
+
+        html[data-theme='dark'] .security-note {
+            background: rgba(15, 23, 42, .55) !important;
+            color: #94a3b8 !important;
+        }
+
         .security-note i {
-            color: var(--accent) !important;
+            color: var(--login-accent) !important;
             margin-top: 1px;
         }
 
-        .security-note span {
-            color: #64748b !important;
-        }
+        html[data-theme='light'] .security-note span { color: #64748b !important; }
+        html[data-theme='dark'] .security-note span { color: #94a3b8 !important; }
 
         .alert {
             border: 0;
@@ -358,24 +513,42 @@
 
         .footer {
             margin-top: 18px;
-            color: #cbd5e1 !important;
             font-size: .86rem;
             text-align: center;
+        }
+
+        html[data-theme='light'] .footer {
+            color: #64748b !important;
+            text-shadow: none;
+        }
+
+        html[data-theme='dark'] .footer {
+            color: #cbd5e1 !important;
             text-shadow: 0 1px 8px rgba(2, 6, 23, .55);
         }
 
-        /* Tenant switcher di kartu login harus tetap terbaca. */
-        .login-card .alert-info {
+        html[data-theme='light'] .login-card .alert-info {
+            background: #e0f2fe !important;
             color: #0f172a !important;
         }
+
+        html[data-theme='dark'] .login-card .alert-info {
+            background: rgba(14, 165, 233, .18) !important;
+            color: #e0f2fe !important;
+        }
+
         .login-card .alert-info a {
             color: #0369a1 !important;
             font-weight: 650;
             text-decoration: underline;
         }
-        .login-card .alert-info .text-muted {
-            color: #475569 !important;
+
+        html[data-theme='dark'] .login-card .alert-info a {
+            color: #7dd3fc !important;
         }
+
+        html[data-theme='light'] .login-card .alert-info .text-muted { color: #475569 !important; }
+        html[data-theme='dark'] .login-card .alert-info .text-muted { color: #94a3b8 !important; }
 
         @media (max-width: 900px) {
             .page {
@@ -384,9 +557,7 @@
                 padding: 22px 16px;
             }
 
-            .hero {
-                text-align: center;
-            }
+            .hero { text-align: center; }
 
             .hero p,
             .motivation {
@@ -394,9 +565,7 @@
                 margin-right: auto;
             }
 
-            .motivation {
-                display: none;
-            }
+            .motivation { display: none; }
         }
     </style>
 </head>
@@ -504,6 +673,11 @@
                             <span id="loginText">Masuk Dashboard</span>
                             <i class="bi bi-arrow-right-circle"></i>
                         </button>
+
+                        <button type="button" class="login-theme-btn" id="globalThemeToggle" title="Ganti tema">
+                            <i class="bi bi-moon-fill" id="themeToggleIcon"></i>
+                            <span id="themeToggleLabel">Tema Terang</span>
+                        </button>
                     </form>
 
                     <div class="security-note">
@@ -520,6 +694,7 @@
     </main>
 
     <script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+    <script src="/js/theme-switcher.js?v=2"></script>
     <script>
         const form = document.getElementById('loginForm');
         const alertPlaceholder = document.getElementById('alertPlaceholder');

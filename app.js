@@ -71,6 +71,9 @@ process.on('unhandledRejection', (reason, promise) => {
         'Connection closing', 'Connection already closing',
         'RosException', 'SocketTimeout', 'read ECONNRESET',
         'write EPIPE', 'socket hang up',
+        // Baileys/WhatsApp noise — jangan spam CRASH-GUARD
+        'bad-request', 'rate-overlimit', 'Connection Closed',
+        'Timed Out', 'restart required', 'Stream Errored',
     ];
     const isIgnorable = ignorable.some(k => msg.includes(k));
 
@@ -284,7 +287,12 @@ const technicianSync = {
 
 // Start technician sync service
 technicianSync.start();
-oltSyncScheduler.start();
+// Dipisah dari SKIP_HEAVY supaya OLT bisa di-on mipil tanpa monitor PPPoE.
+if (String(process.env.SKIP_OLT_SYNC || '').trim() === '1') {
+    logger.warn('[BOOT] SKIP_OLT_SYNC=1 — OLT sync scheduler tidak di-start');
+} else {
+    oltSyncScheduler.start();
+}
 
 // Import collector sync service
 const collectorSync = {
@@ -850,6 +858,16 @@ const { blockTechnicianAccess } = require('./middleware/technicianAccessControl'
 const { blockSettingsForAreaManager } = require('./middleware/areaManagerAccess');
 
 // Middleware dasar - Optimized
+// Tolak probe sampah sebelum body parser/session
+app.use((req, res, next) => {
+  const p = String(req.path || '');
+  if (p.startsWith('/athena/') || p === '/b/frv2_client_track' || p.startsWith('/b/frv2_client_track')) {
+    res.status(404).end();
+    return;
+  }
+  next();
+});
+
 app.use(compression({
   filter: (req, res) => {
     const p = String((req && req.originalUrl) || (req && req.path) || '');
@@ -1809,20 +1827,27 @@ try {
             console.error('Database initialization failed:', err);
         });
 
-        if (hasMikrotikSettings) {
-            pppoeMonitor.initializePPPoEMonitoring().then(() => {
-                logger.info('PPPoE monitoring initialized');
-            }).catch((err) => {
-                logger.error('Error initializing PPPoE monitoring:', err);
-            });
-        }
+        // Dipisah dari SKIP_HEAVY supaya bisa di-on mipil tanpa menghidupkan semua rem lain.
+        const skipPppoeMonitors = String(process.env.SKIP_PPPOE_MONITORS || '').toLowerCase() === '1'
+            || String(process.env.SKIP_PPPOE_MONITORS || '').toLowerCase() === 'true';
+        if (skipPppoeMonitors) {
+            logger.warn('⏸️ SKIP_PPPOE_MONITORS=1 — PPPoE/GenieACS IntervalManager tidak dijalankan saat boot');
+        } else {
+            if (hasMikrotikSettings) {
+                pppoeMonitor.initializePPPoEMonitoring().then(() => {
+                    logger.info('PPPoE monitoring initialized');
+                }).catch((err) => {
+                    logger.error('Error initializing PPPoE monitoring:', err);
+                });
+            }
 
-        try {
-            const intervalManager = require('./config/intervalManager');
-            intervalManager.initialize();
-            logger.info('Interval Manager initialized with all monitoring systems');
-        } catch (err) {
-            logger.error('Error initializing Interval Manager:', err);
+            try {
+                const intervalManager = require('./config/intervalManager');
+                intervalManager.initialize();
+                logger.info('Interval Manager initialized with all monitoring systems');
+            } catch (err) {
+                logger.error('Error initializing Interval Manager:', err);
+            }
         }
 
         try {
@@ -1874,6 +1899,10 @@ try {
 
     (async () => {
         try {
+            const skipBaileysAutoconnect =
+                String(process.env.SKIP_BAILEYS_AUTOCONNECT || '').trim() === '1' ||
+                String(process.env.SKIP_BAILEYS_AUTOCONNECT || '').toLowerCase() === 'true';
+
             const registry = require('./config/baileys-session-registry');
             const mig = registry.migrateLegacyOwnerIfNeeded();
             if (mig.migrated) {
@@ -1886,23 +1915,62 @@ try {
             const needLegacyBot = useEnhancedPppoeMonitor || isBaileysEnabled();
             const legacyHasCreds = registry.hasCreds(null);
 
-            if (needLegacyBot && legacyHasCreds) {
-                logger.info('📱 Connecting legacy Baileys session for bot/monitors...');
-                try {
-                    const sock = await whatsapp.connectToWhatsApp(null);
-                    wireLegacyBotSock(sock);
-                } catch (err) {
-                    logger.error('Error connecting legacy WhatsApp:', err);
+            if (skipBaileysAutoconnect) {
+                logger.warn('⏸️ SKIP_BAILEYS_AUTOCONNECT=1 — QR mass off; reconnect creds via allow-list/all');
+                const allow = String(process.env.BAILEYS_ALLOW_TENANT_IDS || '').trim();
+                const allowAll = allow === '*' || allow.toLowerCase() === 'all';
+                let only = [];
+                if (allowAll) {
+                    only = (tenantIds || []).filter((id) => registry.hasCreds(id));
+                    logger.info(`📱 Baileys allow=all → stagger ${only.length} tenant ber-creds`);
+                } else if (allow) {
+                    only = allow.split(/[\s,]+/).map((s) => parseInt(s, 10)).filter((n) => Number.isFinite(n) && n > 0);
+                    logger.info(`📱 Baileys allow-list: ${only.join(',')}`);
                 }
-            } else if (needLegacyBot && !legacyHasCreds) {
-                logger.info('ℹ️ Legacy Baileys bot session kosong — bot inbound menunggu sesi legacy atau fase-2 tenant sock');
-            }
+                if (only.length > 0) {
+                    await registry.startTenantsWithExistingCreds(only, 25000);
+                }
+                // Tenant prioritas tanpa creds (mis. skynet): buka 1 QR saja agar bisa di-scan.
+                const forceQrRaw = String(process.env.BAILEYS_FORCE_QR_TENANT_IDS || '').trim();
+                if (forceQrRaw) {
+                    const forceQrIds = forceQrRaw
+                        .split(/[\s,]+/)
+                        .map((s) => parseInt(s, 10))
+                        .filter((n) => Number.isFinite(n) && n > 0 && !registry.hasCreds(n));
+                    if (forceQrIds.length > 0) {
+                        logger.info(`📱 Baileys FORCE_QR tenants (tanpa creds): ${forceQrIds.join(',')}`);
+                        let qrDelay = Math.max(5000, (only.length || 0) * 5000);
+                        for (const id of forceQrIds) {
+                            const wait = qrDelay;
+                            qrDelay += 20000;
+                            setTimeout(() => {
+                                registry.connect(id, { force: true }).catch((err) => {
+                                    logger.warn(`⚠️ Force QR tenant-${id}: ${err.message}`);
+                                });
+                            }, wait);
+                        }
+                    }
+                }
+            } else {
+                if (needLegacyBot && legacyHasCreds) {
+                    logger.info('📱 Connecting legacy Baileys session for bot/monitors...');
+                    try {
+                        const sock = await whatsapp.connectToWhatsApp(null);
+                        wireLegacyBotSock(sock);
+                    } catch (err) {
+                        logger.error('Error connecting legacy WhatsApp:', err);
+                    }
+                } else if (needLegacyBot && !legacyHasCreds) {
+                    logger.info('ℹ️ Legacy Baileys bot session kosong — bot inbound menunggu sesi legacy atau fase-2 tenant sock');
+                }
 
-            if (tenantIds.length > 0) {
-                logger.info(`📱 Stagger Baileys connect untuk ${tenantIds.length} tenant (yang sudah punya creds)`);
-                await registry.startTenantsWithExistingCreds(tenantIds, 12000);
-            } else if (!(await anyTenantUsesBaileys()) && !needLegacyBot) {
-                logger.info('🚫 Tidak ada Baileys tenant/global — skip Baileys connection');
+                if (tenantIds.length > 0) {
+                    logger.info(`📱 Stagger Baileys connect untuk ${tenantIds.length} tenant (yang sudah punya creds)`);
+                    // 20s stagger: lebih aman di multi-tenant daripada 12s default lama
+                    await registry.startTenantsWithExistingCreds(tenantIds, 20000);
+                } else if (!(await anyTenantUsesBaileys()) && !needLegacyBot) {
+                    logger.info('🚫 Tidak ada Baileys tenant/global — skip Baileys connection');
+                }
             }
         } catch (err) {
             logger.error('Error deciding/starting Baileys multi-tenant:', err);
@@ -1912,10 +1980,15 @@ try {
     })();
 
     // Jalankan monitor legacy hanya saat monitor PPPoE baru tidak aktif, agar tidak ada polling MikroTik ganda.
-    if (hasMikrotikSettings && !useEnhancedPppoeMonitor) {
+    const skipPppoeBoot =
+        String(process.env.SKIP_PPPOE_MONITORS || '').trim() === '1' ||
+        String(process.env.SKIP_PPPOE_MONITORS || '').toLowerCase() === 'true';
+    if (hasMikrotikSettings && !useEnhancedPppoeMonitor && !skipPppoeBoot) {
         monitorPPPoEConnections().catch(err => {
             logger.error('Error starting legacy PPPoE monitoring:', err);
         });
+    } else if (skipPppoeBoot) {
+        logger.warn('⏸️ SKIP_PPPOE_MONITORS=1 — legacy PPPoE monitor tidak dijalankan saat boot');
     }
 } catch (error) {
     logger.error('Error initializing services:', error);
@@ -2080,7 +2153,12 @@ function startIsolirPortal(portToUse) {
             let sinkholeIp = String(require('./config/settingsManager').getSetting('server_host', '103.132.40.78') || '103.132.40.78');
             if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(sinkholeIp)) sinkholeIp = '103.132.40.78';
             resolveBillingServerIp().then((ip) => { if (ip) sinkholeIp = ip; }).catch(() => {});
-            startIsolirDnsServer(() => sinkholeIp);
+            // Hanya SKIP_ISOLIR_DNS — bisa di-on mipil tanpa menghidupkan monitor PPPoE.
+            if (String(process.env.SKIP_ISOLIR_DNS || '').trim() === '1') {
+                logger.warn('[BOOT] SKIP_ISOLIR_DNS=1 — DNS isolir sinkhole tidak di-start');
+            } else {
+                startIsolirDnsServer(() => sinkholeIp);
+            }
         } catch (e) {
             logger.warn(`[ISOLIR] Captive/DNS pada port utama: ${e.message}`);
         }
@@ -2130,7 +2208,11 @@ function startIsolirPortal(portToUse) {
             if (ip) sinkholeIp = ip;
         }).catch(() => {});
     }, 60000);
-    startIsolirDnsServer(() => sinkholeIp);
+    if (String(process.env.SKIP_ISOLIR_DNS || '').trim() === '1') {
+        logger.warn('[BOOT] SKIP_ISOLIR_DNS=1 — DNS isolir sinkhole tidak di-start');
+    } else {
+        startIsolirDnsServer(() => sinkholeIp);
+    }
 }
 
 const isolirPort = process.env.ISOLIR_PORT || getSetting('isolir_page_port', 8899);

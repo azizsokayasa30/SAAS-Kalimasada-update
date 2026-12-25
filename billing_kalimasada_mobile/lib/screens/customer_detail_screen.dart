@@ -10,6 +10,7 @@ import '../services/api_client.dart';
 import '../store/customer_provider.dart';
 import '../store/auth_provider.dart';
 import '../widgets/pppoe_traffic_card.dart';
+import '../widgets/satellite_tile_layer.dart';
 import 'dart:convert';
 
 class CustomerDetailScreen extends StatefulWidget {
@@ -2057,6 +2058,7 @@ class _TagLocationDialogState extends State<_TagLocationDialog>
                     options: MapOptions(
                       initialCenter: _defaultLocation,
                       initialZoom: 15.0,
+                      maxZoom: kSatelliteMapMaxZoom,
                       onTap: (tapPosition, point) {
                         setState(() {
                           _selectedLocation = point;
@@ -2064,12 +2066,7 @@ class _TagLocationDialogState extends State<_TagLocationDialog>
                       },
                     ),
                     children: [
-                      TileLayer(
-                        urlTemplate:
-                            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-                        userAgentPackageName:
-                            'com.example.billing_kalimasada_mobile',
-                      ),
+                      const SatelliteTileLayer(),
                       if (_currentLocation != null)
                         MarkerLayer(
                           markers: [

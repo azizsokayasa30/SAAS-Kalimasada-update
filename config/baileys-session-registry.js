@@ -233,19 +233,18 @@ async function getDashboardAlertForTenant(tenantId) {
     if (!tid) return null;
 
     let activeProvider = null;
-    let baileysEnabled = false;
     try {
         const { getFullSettingsForTenantId } = require('./platform/tenantSettingsManager');
         const { getWhatsAppProviderSettingsFromObject } = require('./whatsapp-provider-settings');
         const ts = await getFullSettingsForTenantId(tid);
         const ps = getWhatsAppProviderSettingsFromObject(ts || {});
         activeProvider = ps?.activeProvider || null;
-        baileysEnabled = !!(ps?.baileys && ps.baileys.enabled) || activeProvider === 'baileys';
     } catch (_) {
         return null;
     }
 
-    if (activeProvider !== 'baileys' && !baileysEnabled) {
+    // Hanya tampilkan jika provider aktif memang Baileys (bukan Wablas/Meta/dll).
+    if (activeProvider !== 'baileys') {
         return null;
     }
 
@@ -260,6 +259,19 @@ async function getDashboardAlertForTenant(tenantId) {
     }
 
     const needsScan = !st.hasCreds || st.status === 'qr_code' || /logged out|logout/i.test(String(st.reason || ''));
+    const skipAuto = isBaileysAutoconnectSkipped();
+    let message;
+    if (needsScan) {
+        message = skipAuto
+            ? 'Sesi Baileys belum siap / perlu scan QR. Buka WhatsApp Settings lalu Hubungkan (QR) — auto-connect QR dimatikan demi stabilitas server.'
+            : 'Koneksi WhatsApp (Baileys) terputus dan perlu scan QR ulang. Buka WhatsApp Settings untuk menghubungkan kembali.';
+    } else if (skipAuto && (st.status === 'reconnecting' || st.status === 'connecting' || st.status === 'queued')) {
+        message = 'Koneksi WhatsApp (Baileys) sedang dihubungkan ulang secara bertahap (session existing). Tunggu sebentar atau cek WhatsApp Settings.';
+    } else if (skipAuto) {
+        message = 'Koneksi WhatsApp (Baileys) terputus. Sistem akan menghubungkan ulang session yang sudah tersimpan secara bertahap — atau Hubungkan manual di WhatsApp Settings.';
+    } else {
+        message = 'Koneksi WhatsApp (Baileys) terputus. Sistem sedang mencoba menghubungkan ulang otomatis — cek WhatsApp Settings jika belum pulih.';
+    }
     return {
         level: needsScan ? 'danger' : 'warning',
         connected: false,
@@ -268,9 +280,7 @@ async function getDashboardAlertForTenant(tenantId) {
         reason: st.reason,
         hasCreds: st.hasCreds,
         needsScan,
-        message: needsScan
-            ? 'Koneksi WhatsApp (Baileys) terputus dan perlu scan QR ulang. Buka WhatsApp Settings untuk menghubungkan kembali.'
-            : 'Koneksi WhatsApp (Baileys) terputus. Sistem sedang mencoba menghubungkan ulang otomatis — cek WhatsApp Settings jika belum pulih.'
+        message
     };
 }
 
@@ -354,6 +364,21 @@ function clearReconnect(entry) {
     }
 }
 
+function parseTenantIdList(raw) {
+    return String(raw || '')
+        .trim()
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
+
+function isForceQrTenant(tenantId) {
+    const tid = tenantId == null ? '' : String(tenantId);
+    if (!tid) return false;
+    const list = parseTenantIdList(process.env.BAILEYS_FORCE_QR_TENANT_IDS);
+    return list.includes(tid);
+}
+
 function scheduleReconnect(entry, delayMs) {
     clearReconnect(entry);
     const attempt = (entry.reconnectAttempt || 0) + 1;
@@ -366,7 +391,22 @@ function scheduleReconnect(entry, delayMs) {
     entry.status = entry.status === 'qr_code' ? 'qr_code' : 'reconnecting';
     entry.reconnectTimer = setTimeout(() => {
         entry.reconnectTimer = null;
-        connect(entry.tenantId).catch((err) => {
+        const skip = isBaileysAutoconnectSkipped();
+        const needsQr = !hasCreds(entry.tenantId);
+        const opts = {};
+        if (skip && needsQr) {
+            const userForce = entry.userForceUntil && Date.now() < entry.userForceUntil;
+            if (userForce || isForceQrTenant(entry.tenantId)) {
+                // Skynet / tenant prioritas: boleh regenerate QR tanpa mass-connect.
+                opts.force = true;
+            } else {
+                // Rem aktif + belum ada creds → jangan loop reconnect (tolak tanpa force).
+                entry.status = 'disconnected';
+                entry.reason = 'needs_qr_scan';
+                return;
+            }
+        }
+        connect(entry.tenantId, opts).catch((err) => {
             logger.warn(`⚠️ Baileys reconnect tenant=${entry.tenantId ?? 'legacy'} gagal: ${err.message}`);
             scheduleReconnect(entry, DEFAULT_RECONNECT_MS);
         });
@@ -479,11 +519,43 @@ function cleanupRootAuthFiles(base) {
     } catch (_) { /* ignore */ }
 }
 
-async function connect(tenantId = null) {
+function isBaileysAutoconnectSkipped() {
+    const v = String(process.env.SKIP_BAILEYS_AUTOCONNECT || '').trim().toLowerCase();
+    return v === '1' || v === 'true';
+}
+
+async function connect(tenantId = null, options = {}) {
     const entry = getOrCreateEntry(tenantId);
     const label = entry.tenantId ? `tenant-${entry.tenantId}` : 'legacy';
     const needsQr = !hasCreds(tenantId);
     const maxSlots = needsQr ? MAX_CONCURRENT_QR_CONNECTING : MAX_CONCURRENT_CONNECTING;
+
+    // SKIP: batasi auto-connect. force=true = Hubungkan dari Settings (QR OK).
+    // BAILEYS_ALLOW_TENANT_IDS=all → semua yang punya creds boleh reconnect.
+    // BAILEYS_FORCE_QR_TENANT_IDS → tenant prioritas (mis. skynet) boleh buka QR meski rem aktif.
+    if (options.force === true) {
+        // Jaga QR tetap bisa di-regenerate setelah close 428 selama window singkat.
+        entry.userForceUntil = Date.now() + 5 * 60 * 1000;
+    }
+    if (isBaileysAutoconnectSkipped() && options.force !== true) {
+        const allow = String(process.env.BAILEYS_ALLOW_TENANT_IDS || '').trim();
+        const allowAll = allow === '*' || allow.toLowerCase() === 'all';
+        const tid = entry.tenantId == null ? '' : String(entry.tenantId);
+        const inList = allow && tid && parseTenantIdList(allow).includes(tid);
+        const allowed = allowAll ? hasCreds(tenantId) : inList;
+        const forceQrOk = isForceQrTenant(tenantId);
+        if (!allowed && !forceQrOk) {
+            if (!hasCreds(tenantId)) {
+                entry.status = 'disconnected';
+                entry.reason = 'needs_qr_scan';
+            }
+            logger.warn(`⏸️ SKIP_BAILEYS_AUTOCONNECT: tolak connect ${label} (Settings force / BAILEYS_ALLOW_TENANT_IDS)`);
+            return entry.sock || null;
+        }
+        if (forceQrOk && !hasCreds(tenantId)) {
+            options = { ...options, force: true };
+        }
+    }
 
     if (entry.isConnecting) {
         logger.info(`⏳ Baileys ${label} sedang connecting, skip`);
@@ -607,6 +679,19 @@ async function connect(tenantId = null) {
                 try {
                     qrcode.generate(qr, { small: true });
                 } catch (_) { /* ignore */ }
+                // Simpan PNG agar admin bisa scan cepat (tenant FORCE_QR / skynet).
+                if (entry.tenantId && isForceQrTenant(entry.tenantId)) {
+                    try {
+                        const QRCode = require('qrcode');
+                        const outDir = path.join(__dirname, '../public/img');
+                        fs.mkdirSync(outDir, { recursive: true });
+                        const outFile = path.join(outDir, `baileys-qr-tenant-${entry.tenantId}.png`);
+                        await QRCode.toFile(outFile, qr, { width: 480, margin: 2 });
+                        logger.info(`📱 QR PNG disimpan: /img/baileys-qr-tenant-${entry.tenantId}.png`);
+                    } catch (qrErr) {
+                        logger.warn(`⚠️ Gagal simpan QR PNG tenant-${entry.tenantId}: ${qrErr.message}`);
+                    }
+                }
 
                 if (!entry.tenantId) {
                     global.whatsappStatus = {

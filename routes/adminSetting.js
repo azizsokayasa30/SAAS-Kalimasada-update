@@ -741,29 +741,38 @@ router.get('/wa-status', async (req, res) => {
             status &&
             ['connecting', 'queued', 'reconnecting', 'qr_code'].includes(String(status.status || ''));
 
+        const skipBaileysKick =
+            String(process.env.SKIP_BAILEYS_AUTOCONNECT || '').trim() === '1' ||
+            String(process.env.SKIP_BAILEYS_AUTOCONNECT || '').toLowerCase() === 'true';
         const kickKey = normalizedTid ? `__baileysQrKickAt_${normalizedTid}` : '__baileysQrKickAt_legacy';
         const alreadyBusy =
             status &&
             (status.isConnecting ||
                 ['connecting', 'queued', 'reconnecting', 'qr_code'].includes(String(status.status || '')));
-        // Jangan spam connect saat reconnecting (picu 405). Kick hanya jika idle/disconnected.
-        if (baileysEnabled && activeProvider === 'baileys' && !isConnected && !hasQr && !alreadyBusy) {
+        // Di bawah rem: kick pelan + force (supaya QR Settings tetap bisa), cooldown 60s.
+        // Tanpa rem: kick biasa tiap 15s. Tetap non-blocking (jangan await QR).
+        if (
+            baileysEnabled &&
+            activeProvider === 'baileys' &&
+            !isConnected &&
+            !hasQr &&
+            !alreadyBusy
+        ) {
             const now = Date.now();
-            if (!global[kickKey] || now - global[kickKey] > 15000) {
+            const cooldown = skipBaileysKick ? 60000 : 15000;
+            if (!global[kickKey] || now - global[kickKey] > cooldown) {
                 global[kickKey] = now;
                 console.log(
-                    `Memicu koneksi Baileys wa-status (${normalizedTid ? 'tenant-' + normalizedTid : 'legacy'})`
+                    `Memicu koneksi Baileys wa-status (${normalizedTid ? 'tenant-' + normalizedTid : 'legacy'})${skipBaileysKick ? ' [force]' : ''}`
                 );
-                connectToWhatsApp(normalizedTid).catch((connectError) => {
+                connectToWhatsApp(normalizedTid, skipBaileysKick ? { force: true } : {}).catch((connectError) => {
                     console.warn('Gagal memicu koneksi Baileys dari wa-status:', connectError.message);
                 });
             }
         }
-        if (baileysEnabled && activeProvider === 'baileys' && !isConnected && !hasQr) {
-            status = await waitForQrOrProgress(pending || alreadyBusy ? 8000 : 18000);
-            hasQr = !!(status && (status.qrCode || status.qr));
-            isConnected = !!(status && status.connected);
-        }
+        // Non-blocking: jangan await waitForQrOrProgress di path polling (tab admin terbuka).
+        hasQr = !!(status && (status.qrCode || status.qr));
+        isConnected = !!(status && status.connected);
 
         const qrCode = status?.qrCode || status?.qr || null;
         const st = status?.status || 'disconnected';

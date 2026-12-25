@@ -117,6 +117,7 @@ router.post('/', async (req, res) => {
                         return tenantStore.updateTenantAdminCredentials(tenant.id, {
                             admin_username: adminUsername,
                             admin_password: hashed,
+                            admin_password_plain: password,
                         });
                     }
                     const { setSetting } = require('../config/settingsManager');

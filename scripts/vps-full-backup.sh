@@ -172,6 +172,7 @@ create_archive() {
   local exclude_file="${WORKDIR}/exclude.txt"
   local tar_ec=0
 
+  # Catatan: pola * butuh flag tar --wildcards (lihat create_archive).
   cat >"$exclude_file" <<EOF
 ./proc
 ./sys
@@ -194,19 +195,27 @@ create_archive() {
 ./var/cache/apt/archives/*.deb
 ./var/log
 ./var/log/*
-./root/.vps-full-work-${STAMP}
-./root/.vps-full-work-${STAMP}/*
-./root/vps-full-${STAMP}.tar
-./root/vps-full-${STAMP}.tar.gz
-./root/vps-full-${STAMP}.tar.zst
-./root/vps-full-${STAMP}.tar.gz.sha256
-./root/vps-full-${STAMP}.tar.zst.sha256
+./root/.vps-full-work-*
+./root/.vps-full-work-*/**
+./root/vps-full-*.tar
 ./root/vps-full-*.tar.gz
 ./root/vps-full-*.tar.zst
+./root/vps-full-*.tar.gz.sha256
+./root/vps-full-*.tar.zst.sha256
+./root/vps-full-*.MANIFEST.txt
+./root/vps-full-*.sha256
 ./root/billing-full-*.tar.gz
+./root/backup-full
+./root/backup-full/**
+./root/backup skynet
+./root/backup skynet/**
+./root/backup-nms
+./root/backup-nms/**
 ./root/Saas-Kalimasada_Inti_Sarana/logs
 ./root/Saas-Kalimasada_Inti_Sarana/logs/*
 ./root/vps-full-backup-rerun.log
+./root/warehouse-attendance-export-*.tar.gz
+./root/radius-backup-*.tar.gz
 EOF
 
   local used_kb avail_kb
@@ -225,6 +234,7 @@ EOF
     tar \
       -I 'zstd -T0 -3' \
       --exclude-from="$exclude_file" \
+      --wildcards \
       --warning=no-file-ignored \
       --numeric-owner \
       --one-file-system \
@@ -240,6 +250,7 @@ EOF
     set +e
     tar \
       --exclude-from="$exclude_file" \
+      --wildcards \
       --warning=no-file-ignored \
       --numeric-owner \
       --one-file-system \

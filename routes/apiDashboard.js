@@ -6,6 +6,13 @@ const path = require('path');
 const { tenantSqlFromRequest } = require('../config/platform/tenantSqlHelpers');
 const { getSetting } = require('../config/settingsManager');
 
+function isDashboardMikrotikPaused() {
+  // Hanya SKIP_DASHBOARD_MIKROTIK — jangan ikuti SKIP_HEAVY agar grafik ether1/ISP bisa nyala
+  // tanpa menghidupkan monitor PPPoE/badge/SSE.
+  const v = String(process.env.SKIP_DASHBOARD_MIKROTIK || '').trim();
+  return v === '1' || v.toLowerCase() === 'true';
+}
+
 function openBillingDb() {
   return new sqlite3.Database(path.join(process.cwd(), 'data/billing.db'));
 }
@@ -27,6 +34,9 @@ router.get('/dashboard/traffic', async (req, res) => {
   if (!iface) {
     iface = getSetting('main_interface', 'ether1');
   }
+  if (isDashboardMikrotikPaused()) {
+    return res.json({ success: true, rx: 0, tx: 0, interface: iface, paused: true });
+  }
   try {
     const traffic = await getInterfaceTraffic(iface);
     res.json({ success: true, rx: traffic.rx, tx: traffic.tx, interface: iface });
@@ -41,6 +51,9 @@ router.get('/dashboard/resources', async (req, res) => {
     const routerId = parseInt(req.query.router_id);
     if (!routerId) {
       return res.json({ success: false, message: 'router_id diperlukan' });
+    }
+    if (isDashboardMikrotikPaused()) {
+      return res.json({ success: false, message: 'Mikrotik dashboard sementara di-pause (stabilitas web)', data: null, paused: true });
     }
 
     const db = openBillingDb();
@@ -61,6 +74,9 @@ router.get('/dashboard/resources', async (req, res) => {
 // API: GET /api/dashboard/resources-multi?router_ids=1,2 - Get resource info for multiple routers
 router.get('/dashboard/resources-multi', async (req, res) => {
   try {
+    if (isDashboardMikrotikPaused()) {
+      return res.json({ success: true, data: [], paused: true, message: 'Mikrotik dashboard sementara di-pause' });
+    }
     const routerIdsStr = req.query.router_ids;
     if (!routerIdsStr) {
       return res.json({ success: false, message: 'router_ids diperlukan (comma-separated)' });
@@ -173,6 +189,13 @@ router.get('/dashboard/interfaces', async (req, res) => {
 // API: GET /api/dashboard/interface-traffic?router_id=1&interface=ether1
 router.get('/dashboard/interface-traffic', async (req, res) => {
   try {
+    if (isDashboardMikrotikPaused()) {
+      return res.json({
+        success: true,
+        data: { interface: String(req.query.interface || ''), rxMbps: 0, txMbps: 0, timestamp: new Date().toISOString() },
+        paused: true
+      });
+    }
     const routerId = parseInt(req.query.router_id);
     let interfaceName = String(req.query.interface || '').trim();
 
@@ -213,7 +236,7 @@ router.get('/dashboard/interface-traffic', async (req, res) => {
         const candidates = [interfaceName];
         const key = normalizeIfaceKey(interfaceName);
         if (key.includes('ether1') || key === 'ether1-isp') {
-          candidates.push('SFP+1', 'sfp-sfpplus1', 'ether1');
+          candidates.push('ether1-ISP', 'ether1', 'SFP+1', 'sfp-sfpplus1');
         }
         if (key === 'sfp-sfpplus1' || key === 'sfp+1') {
           candidates.push('SFP+1', 'sfp-sfpplus1');

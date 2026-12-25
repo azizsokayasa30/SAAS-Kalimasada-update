@@ -1822,6 +1822,9 @@ router.get('/api/collector-remittance/:id', adminAuth, async (req, res) => {
 // Badge sidebar Keuangan (setoran pending + notif pembayaran/isolir)
 router.get('/api/finance-badge', adminAuth, async (req, res) => {
     try {
+        if (String(process.env.SKIP_SIDEBAR_BADGES || '').trim() === '1') {
+            return res.json({ success: true, count: 0, remittance: 0, payments: 0, paused: true });
+        }
         const tenantId = req.session?.tenantId || req.tenantId || null;
         const counts = await billingManager.getFinanceSidebarBadgeCounts(tenantId);
         res.json({

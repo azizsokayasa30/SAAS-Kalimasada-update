@@ -551,14 +551,14 @@ function addWatermarkToMessage(message) {
 }
 
 // Update fungsi koneksi WhatsApp dengan penanganan error yang lebih baik
-async function connectToWhatsApp(tenantId = null) {
+async function connectToWhatsApp(tenantId = null, options = {}) {
     const tid = parseInt(tenantId, 10);
     const normalizedTid = Number.isFinite(tid) && tid > 0 ? tid : null;
 
     // Multi-tenant Baileys: sesi terpisah via registry
     if (normalizedTid) {
         const registry = require('./baileys-session-registry');
-        return registry.connect(normalizedTid);
+        return registry.connect(normalizedTid, options);
     }
 
     // Cegah multiple connection attempts

@@ -598,228 +598,308 @@ html[data-theme="light"] .form-select {
 
 
 /* ============================================================
-   9. SIDEBAR MASTER THEME (INDEPENDENT)
+   9. SIDEBAR MASTER THEME (FOLLOWS data-theme)
    ============================================================ */
-/**
- * KALIMASADA BILLING - SIDEBAR THEME
- * Theme khusus untuk sidebar agar warnanya statis dan independen
- * dari tema utama (dark/light mode).
- */
 
- :root {
-    /* === SIDEBAR (selalu dark, tidak berubah dengan theme) === */
-    --sb-bg:               #0f172a;
-    --sb-bg-hover:         #1e293b;
-    --sb-bg-active:        #1d4ed8;
-    --sb-border:           #1e293b;
-    --sb-text:             #f8fafc;
-    --sb-muted:            #cbd5e1; /* Brighter slate-300 */
-    --sb-subtle:           #94a3b8; /* Brighter slate-400 */
-    --sb-primary:          #3b82f6;
-    --sb-primary-glow:     rgba(59,130,246,0.15);
-    --sb-active-text:      #ffffff;
-    --sb-section-text:     #cbd5e1; /* Brighter slate-300 */
-    --sb-radius:           8px;
-    --sb-footer-bg:        #0a1120;
-  }
-  
-  /* ============================================================
-     ===== SIDEBAR — ALWAYS DARK, HIGH CONTRAST =====
-     ============================================================ */
-  
-  /* Override semua variabel sb-* agar sidebar selalu dark */
-  .sb,
-  #adminSidebar,
-  #billingSidebar,
-  html[data-theme="light"] .sb,
-  html[data-theme="light"] #adminSidebar,
-  html[data-theme="light"] #billingSidebar {
-    background: var(--sb-bg, #0f172a) !important;
-    border-right: 1px solid var(--sb-border, #1e293b) !important;
-    color: var(--sb-text, #f8fafc) !important;
-  }
-  
-  /* Header branding */
-  .sb-header,
-  html[data-theme="light"] .sb-header {
-    background: var(--sb-bg, #0f172a) !important;
-    border-bottom: 1px solid rgba(255,255,255,0.06) !important;
-    padding: 18px 16px !important;
-  }
-  
-  .sb-brand-name,
-  html[data-theme="light"] .sb-brand-name {
-    color: var(--sb-text, #f8fafc) !important;
-    font-size: 14px !important;
-    font-weight: 700 !important;
-  }
-  .sb-brand-tag,
-  html[data-theme="light"] .sb-brand-tag {
-    color: var(--sb-section-text) !important;
-    font-size: 10px !important;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-  }
-  
-  /* Section titles */
-  .sb-section-title,
-  html[data-theme="light"] .sb-section-title,
-  html[data-theme="light"] .sb-section-title span {
-    color: var(--sb-section-text, #cbd5e1) !important;
-    font-size: 10.5px !important;
-    font-weight: 700 !important;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-  }
-  .sb-section-title.sb-collapsible:hover,
-  html[data-theme="light"] .sb-section-title.sb-collapsible:hover,
-  html[data-theme="light"] .sb-section-title.sb-collapsible:hover span {
-    background: var(--sb-bg-hover) !important;
-    color: var(--sb-text, #f8fafc) !important;
-  }
-  
-  /* Nav items */
-  .sb .sb-item,
-  html[data-theme="light"] .sb .sb-item,
-  html[data-theme="light"] .sb .sb-item span,
-  html[data-theme="light"] .sb .sb-item i {
-    color: var(--sb-muted, #cbd5e1) !important;
-  }
-  .sb .sb-item {
-    background: transparent !important;
-    border-color: transparent !important;
-    border-radius: var(--sb-radius, 8px) !important;
-    transition: all 160ms ease;
-  }
-  .sb .sb-item i {
-    color: var(--sb-subtle, #94a3b8) !important;
-    transition: color 160ms ease;
-  }
-  .sb .sb-item:hover,
-  html[data-theme="light"] .sb .sb-item:hover,
-  html[data-theme="light"] .sb .sb-item:hover span {
-    background: var(--sb-bg-hover, #1e293b) !important;
-    color: var(--sb-text, #f8fafc) !important;
-    text-decoration: none !important;
-  }
-  .sb .sb-item:hover i,
-  html[data-theme="light"] .sb .sb-item:hover i { color: var(--sb-primary, #3b82f6) !important; }
-  
-  /* Active item — solid blue accent */
-  .sb .sb-item.active,
-  html[data-theme="light"] .sb .sb-item.active,
-  html[data-theme="light"] .sb .sb-item.active span {
-    background: var(--sb-primary, #3b82f6) !important;
-    color: var(--sb-active-text, #ffffff) !important;
-    border-color: transparent !important;
-    box-shadow: 0 2px 8px rgba(59,130,246,0.4) !important;
-  }
-  .sb .sb-item.active i,
-  html[data-theme="light"] .sb .sb-item.active i { color: #fff !important; }
-  .sb .sb-item.active::before {
-    display: none !important; /* hapus indicator lama, pakai bg highlight */
-  }
-  
-  /* App Switcher */
-  .sb .sb-app-switcher-btn {
-    background: var(--sb-bg-hover) !important;
-    border-color: rgba(255,255,255,0.08) !important;
-    color: var(--sb-text) !important;
-  }
-  .sb .sb-app-switcher-btn:hover {
-    border-color: var(--sb-primary) !important;
-    background: rgba(59,130,246,0.1) !important;
-  }
-  .sb .sb-app-current i { color: var(--sb-primary) !important; }
-  .sb .sb-app-dropdown {
-    background: #0a1120 !important;
-    border-color: rgba(255,255,255,0.08) !important;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.5) !important;
-  }
-  .sb .sb-app-option {
-    color: var(--sb-muted) !important;
-  }
-  .sb .sb-app-option:hover {
-    background: var(--sb-bg-hover) !important;
-    color: var(--sb-text) !important;
-  }
-  .sb .sb-app-option.active {
-    color: var(--sb-primary) !important;
-    background: rgba(59,130,246,0.12) !important;
-  }
-  
-  /* Footer */
-  .sb .sb-footer {
-    background: var(--sb-footer-bg) !important;
-    border-top: 1px solid rgba(255,255,255,0.06) !important;
-  }
-  .sb .sb-action-btn,
-  html[data-theme="light"] .sb .sb-action-btn,
-  html[data-theme="light"] .sb .sb-action-btn span,
-  html[data-theme="light"] .sb .sb-action-btn i {
-    background: transparent !important;
-    border-color: rgba(255,255,255,0.08) !important;
-    color: var(--sb-muted) !important;
-  }
-  .sb .sb-action-btn:hover,
-  html[data-theme="light"] .sb .sb-action-btn:hover,
-  html[data-theme="light"] .sb .sb-action-btn:hover span {
-    background: var(--sb-bg-hover) !important;
-    color: var(--sb-primary) !important;
-    border-color: rgba(59,130,246,0.3) !important;
-  }
-  .sb .sb-action-btn:hover i,
-  html[data-theme="light"] .sb .sb-action-btn:hover i {
-    color: var(--sb-primary) !important;
-  }
-  
-  /* Theme Toggle Icon (Sun/Moon) - Yellow/Aesthetic */
-  .sb #globalThemeToggle i,
-  html[data-theme="light"] .sb #globalThemeToggle i {
-    color: #fbbf24 !important; /* Amber/Yellow color */
-  }
-  .sb #globalThemeToggle:hover i,
-  html[data-theme="light"] .sb #globalThemeToggle:hover i {
-    color: #fde047 !important; /* Brighter yellow on hover */
-    text-shadow: 0 0 8px rgba(253, 224, 71, 0.5); /* Nice aesthetic glow */
-  }
-  
-  .sb .sb-action-logout:hover {
-    color: #f87171 !important;
-    background: rgba(239,68,68,0.1) !important;
-    border-color: rgba(239,68,68,0.3) !important;
-  }
-  
-  /* Server time */
-  .sb .sb-time-label,
-  html[data-theme="light"] .sb .sb-time-label {
-    color: var(--sb-section-text) !important;
-    font-size: 9px !important;
-    letter-spacing: 0.1em;
-  }
-  .sb .sb-time-value,
-  html[data-theme="light"] .sb .sb-time-value {
-    color: var(--sb-muted) !important;
-    font-size: 11px !important;
-  }
-  .sb .sb-version-tag,
-  html[data-theme="light"] .sb .sb-version-tag { color: var(--sb-section-text) !important; }
-  
-  /* Scrollbar inside sidebar */
-  .sb::-webkit-scrollbar { width: 3px; }
-  .sb::-webkit-scrollbar-thumb { background: #1e293b; }
-  .sb::-webkit-scrollbar-thumb:hover { background: #334155; }
-  
-  /* Mobile navbar (bagian atas di mobile) */
-  .mobile-navbar {
-    background: #0f172a !important;
-    border-bottom: 1px solid rgba(255,255,255,0.06) !important;
-  }
-  
-  /* Exceptions — things we don't want to transition */
-  .sb, nav.sb, #adminSidebar, #billingSidebar,
-  .sb *, nav.sb *, #adminSidebar *, #billingSidebar * {
-    transition-property: background-color, border-color, color, box-shadow, transform, opacity !important;
-    transition-duration: 160ms !important;
-  }
+:root,
+html[data-theme="dark"] {
+  --sb-bg: #0f172a;
+  --sb-bg-hover: #1e293b;
+  --sb-bg-active: #1d4ed8;
+  --sb-border: #1e293b;
+  --sb-text: #f8fafc;
+  --sb-muted: #cbd5e1;
+  --sb-subtle: #94a3b8;
+  --sb-primary: #3b82f6;
+  --sb-primary-glow: rgba(59, 130, 246, 0.15);
+  --sb-active-text: #ffffff;
+  --sb-section-text: #94a3b8;
+  --sb-radius: 8px;
+  --sb-footer-bg: #0a1120;
+  --sb-item-hover: #1e293b;
+  --sb-item-active: #2563eb;
+  --sb-item-active-border: #3b82f6;
+  --sb-hairline: rgba(255, 255, 255, 0.08);
+  --sb-dropdown-bg: #0a1120;
+  --sb-scrollbar: #334155;
+}
+
+html[data-theme="light"] {
+  --sb-bg: #f8fbff;
+  --sb-bg-hover: #e8f2ff;
+  --sb-bg-active: #2563eb;
+  --sb-border: #dbe7f5;
+  --sb-text: #0f172a;
+  --sb-muted: #334155;
+  --sb-subtle: #64748b;
+  --sb-primary: #2563eb;
+  --sb-primary-glow: rgba(37, 99, 235, 0.12);
+  --sb-active-text: #ffffff;
+  --sb-section-text: #64748b;
+  --sb-radius: 8px;
+  --sb-footer-bg: #f1f5f9;
+  --sb-item-hover: #e8f2ff;
+  --sb-item-active: #2563eb;
+  --sb-item-active-border: #3b82f6;
+  --sb-hairline: rgba(15, 23, 42, 0.08);
+  --sb-dropdown-bg: #ffffff;
+  --sb-scrollbar: #cbd5e1;
+}
+
+.sb,
+#adminSidebar,
+#billingSidebar {
+  background: var(--sb-bg) !important;
+  border-right: 1px solid var(--sb-border) !important;
+  color: var(--sb-text) !important;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif !important;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html[data-theme="light"] .sb,
+html[data-theme="light"] #adminSidebar,
+html[data-theme="light"] #billingSidebar {
+  background: linear-gradient(180deg, #ffffff 0%, #f5f9ff 42%, #eaf3ff 100%) !important;
+  box-shadow: 10px 0 28px rgba(15, 23, 42, 0.05);
+}
+
+.sb-header {
+  background: transparent !important;
+  border-bottom: 1px solid var(--sb-hairline) !important;
+  padding: 18px 16px !important;
+}
+
+.sb-brand-name {
+  color: var(--sb-text) !important;
+  font-size: 14px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em !important;
+  text-transform: none !important;
+}
+
+.sb-brand-tag {
+  color: var(--sb-section-text) !important;
+  font-size: 10px !important;
+  font-weight: 600 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.sb-section-title,
+.sb-section-title > span:first-child {
+  color: var(--sb-section-text) !important;
+  font-size: 11px !important;
+  font-weight: 650 !important;
+  letter-spacing: 0.04em !important;
+  text-transform: uppercase;
+  font-family: inherit !important;
+}
+
+.sb .sb-count-badge,
+.sb-section-title .sb-count-badge,
+.sb-item .sb-count-badge {
+  background: #e11d48 !important;
+  color: #ffffff !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.95) !important;
+  box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.2), 0 2px 6px rgba(225, 29, 72, 0.3) !important;
+  font-weight: 800 !important;
+  text-transform: none !important;
+  letter-spacing: 0.02em !important;
+}
+
+.sb .sb-item.active .sb-count-badge {
+  background: #ffffff !important;
+  color: #e11d48 !important;
+}
+
+.sb-section-title.sb-collapsible:hover,
+.sb-section-title.sb-collapsible:hover > span:first-child {
+  background: var(--sb-bg-hover) !important;
+  color: var(--sb-text) !important;
+}
+
+.sb .sb-item,
+.sb .sb-item .sb-item-text {
+  color: var(--sb-muted) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+  font-family: inherit !important;
+  line-height: 1.35 !important;
+}
+
+.sb .sb-item {
+  background: transparent !important;
+  border-color: transparent !important;
+  border-radius: var(--sb-radius) !important;
+  transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.sb .sb-item i {
+  color: var(--sb-subtle) !important;
+  transition: color 160ms ease;
+}
+
+.sb .sb-item:hover,
+.sb .sb-item:hover .sb-item-text {
+  background: var(--sb-bg-hover) !important;
+  color: var(--sb-text) !important;
+  text-decoration: none !important;
+}
+
+.sb .sb-item:hover i {
+  color: var(--sb-primary) !important;
+}
+
+.sb .sb-item.active,
+.sb .sb-item.active .sb-item-text {
+  background: var(--sb-item-active) !important;
+  color: var(--sb-active-text) !important;
+  border-color: transparent !important;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.28) !important;
+  font-weight: 600 !important;
+}
+
+.sb .sb-item.active i {
+  color: #fff !important;
+}
+
+.sb .sb-item.active::before {
+  display: none !important;
+}
+
+.sb .sb-app-switcher-btn {
+  background: var(--sb-bg-hover) !important;
+  border-color: var(--sb-border) !important;
+  color: var(--sb-text) !important;
+}
+
+.sb .sb-app-switcher-btn:hover {
+  border-color: var(--sb-primary) !important;
+  background: var(--sb-primary-glow) !important;
+}
+
+.sb .sb-app-current i {
+  color: var(--sb-primary) !important;
+}
+
+.sb .sb-app-dropdown {
+  background: var(--sb-dropdown-bg) !important;
+  border-color: var(--sb-border) !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12) !important;
+}
+
+.sb .sb-app-option {
+  color: var(--sb-muted) !important;
+}
+
+.sb .sb-app-option:hover {
+  background: var(--sb-bg-hover) !important;
+  color: var(--sb-text) !important;
+}
+
+.sb .sb-app-option.active {
+  color: var(--sb-primary) !important;
+  background: var(--sb-primary-glow) !important;
+}
+
+.sb .sb-footer {
+  background: var(--sb-footer-bg) !important;
+  border-top: 1px solid var(--sb-hairline) !important;
+}
+
+.sb .sb-action-btn,
+.sb .sb-action-btn span,
+.sb .sb-action-btn i {
+  background: transparent !important;
+  border-color: var(--sb-border) !important;
+  color: var(--sb-muted) !important;
+  font-weight: 550 !important;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+}
+
+.sb .sb-action-btn:hover,
+.sb .sb-action-btn:hover span {
+  background: var(--sb-bg-hover) !important;
+  color: var(--sb-primary) !important;
+  border-color: rgba(37, 99, 235, 0.35) !important;
+}
+
+.sb .sb-action-btn:hover i {
+  color: var(--sb-primary) !important;
+}
+
+.sb #globalThemeToggle i {
+  color: #f59e0b !important;
+}
+
+.sb #globalThemeToggle:hover i {
+  color: #fbbf24 !important;
+  text-shadow: 0 0 8px rgba(251, 191, 36, 0.35);
+}
+
+.sb .sb-action-logout:hover {
+  color: #dc2626 !important;
+  background: rgba(239, 68, 68, 0.08) !important;
+  border-color: rgba(239, 68, 68, 0.28) !important;
+}
+
+html[data-theme="dark"] .sb .sb-action-logout:hover {
+  color: #f87171 !important;
+  background: rgba(239, 68, 68, 0.1) !important;
+}
+
+.sb .sb-time-label {
+  color: var(--sb-section-text) !important;
+  font-size: 9px !important;
+  letter-spacing: 0.08em;
+}
+
+.sb .sb-time-value {
+  color: var(--sb-text) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+}
+
+.sb .sb-version-build {
+  color: var(--sb-section-text) !important;
+}
+
+.sb::-webkit-scrollbar {
+  width: 3px;
+}
+
+.sb::-webkit-scrollbar-thumb {
+  background: var(--sb-scrollbar);
+}
+
+.sb::-webkit-scrollbar-thumb:hover {
+  background: var(--sb-subtle);
+}
+
+.sb-mobile-navbar,
+.mobile-navbar {
+  background: var(--sb-bg) !important;
+  border-bottom: 1px solid var(--sb-hairline) !important;
+}
+
+html[data-theme="light"] .sb-mobile-navbar,
+html[data-theme="light"] .mobile-navbar {
+  background: #ffffff !important;
+}
+
+.sb,
+nav.sb,
+#adminSidebar,
+#billingSidebar,
+.sb *,
+nav.sb *,
+#adminSidebar *,
+#billingSidebar * {
+  transition-property: background-color, border-color, color, box-shadow, transform, opacity !important;
+  transition-duration: 160ms !important;
+}
 

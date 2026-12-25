@@ -12,13 +12,19 @@
 
     function setBadge(el, count) {
         if (!el) return;
-        el.textContent = formatCount(count);
+        var label = formatCount(count);
+        el.textContent = label;
         if (count > 0) {
             el.classList.remove('d-none');
             el.setAttribute('aria-hidden', 'false');
+            el.setAttribute('role', 'status');
+            el.title = label + ' notifikasi perlu perhatian';
+            el.setAttribute('aria-label', label + ' notifikasi perlu perhatian');
         } else {
             el.classList.add('d-none');
             el.setAttribute('aria-hidden', 'true');
+            el.removeAttribute('title');
+            el.removeAttribute('aria-label');
         }
     }
 

@@ -5,33 +5,34 @@
 
   window.__sbTeknisiBadge = window.__sbTeknisiBadge || { install: 0, trouble: 0 };
 
+  function markBadge(el, count, text) {
+    if (!el) return;
+    el.textContent = text;
+    if (count > 0) {
+      el.classList.remove('d-none');
+      el.setAttribute('aria-hidden', 'false');
+      el.setAttribute('role', 'status');
+      el.title = text + ' notifikasi perlu perhatian';
+      el.setAttribute('aria-label', text + ' notifikasi perlu perhatian');
+    } else {
+      el.classList.add('d-none');
+      el.setAttribute('aria-hidden', 'true');
+      el.removeAttribute('title');
+      el.removeAttribute('aria-label');
+    }
+  }
+
   function applyCount(n) {
     var count = Number(n) || 0;
     var text = count > 99 ? '99+' : String(count);
     window.__sbTeknisiBadge.install = count;
-    if (itemBadge) {
-      itemBadge.textContent = text;
-      if (count > 0) {
-        itemBadge.classList.remove('d-none');
-        itemBadge.setAttribute('aria-hidden', 'false');
-      } else {
-        itemBadge.classList.add('d-none');
-        itemBadge.setAttribute('aria-hidden', 'true');
-      }
-    }
+    markBadge(itemBadge, count, text);
     if (typeof window.__applyTeknisiSectionBadge === 'function') {
       window.__applyTeknisiSectionBadge();
     } else if (sectionBadge) {
       var total = count + (Number(window.__sbTeknisiBadge.trouble) || 0);
       var totalText = total > 99 ? '99+' : String(total);
-      sectionBadge.textContent = totalText;
-      if (total > 0) {
-        sectionBadge.classList.remove('d-none');
-        sectionBadge.setAttribute('aria-hidden', 'false');
-      } else {
-        sectionBadge.classList.add('d-none');
-        sectionBadge.setAttribute('aria-hidden', 'true');
-      }
+      markBadge(sectionBadge, total, totalText);
     }
   }
 

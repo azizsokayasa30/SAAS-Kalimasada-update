@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 import '../services/api_client.dart';
 import 'odp_detail_screen.dart';
 import '../widgets/odp_map_marker.dart';
+import '../widgets/satellite_tile_layer.dart';
 import 'tag_customer_location_screen.dart';
 import 'tag_location_screen.dart';
 
@@ -238,12 +239,12 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
   }
 
   void _zoomIn() {
-    final nextZoom = (_currentZoom + 1).clamp(2.0, 20.0);
+    final nextZoom = (_currentZoom + 1).clamp(2.0, kSatelliteMapMaxZoom);
     _animateTo(_mapController.camera.center, nextZoom);
   }
 
   void _zoomOut() {
-    final nextZoom = (_currentZoom - 1).clamp(2.0, 20.0);
+    final nextZoom = (_currentZoom - 1).clamp(2.0, kSatelliteMapMaxZoom);
     _animateTo(_mapController.camera.center, nextZoom);
   }
 
@@ -1026,6 +1027,7 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
               options: MapOptions(
                 initialCenter: _defaultCenter,
                 initialZoom: _currentZoom,
+                maxZoom: kSatelliteMapMaxZoom,
                 keepAlive: true,
                 onMapReady: () {
                   _isMapReady = true;
@@ -1040,14 +1042,7 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
                 },
               ),
               children: [
-                TileLayer(
-                  urlTemplate:
-                      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-                  userAgentPackageName:
-                      'com.example.billing_kalimasada_mobile',
-                  keepBuffer: 2,
-                  panBuffer: 1,
-                ),
+                const SatelliteTileLayer(),
                 PolylineLayer(polylines: _cachedBackbonePolylines),
                 PolylineLayer(polylines: _cachedCablePolylines),
                 if (_flowAnimEnabled)

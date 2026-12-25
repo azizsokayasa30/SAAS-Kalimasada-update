@@ -68,7 +68,7 @@ tenants.forEach(function(t) {
     const paidPct = summary.invoices.total > 0 ? Math.round((summary.invoices.paid / summary.invoices.total) * 100) : 0;
   %>
   <div class="row g-3 mb-3">
-    <div class="col-sm-6 col-xl-3">
+    <div class="col-6 col-md-4">
       <div class="km-card km-set-stat h-100">
         <span class="km-set-stat__icon km-tone-blue"><i class="bi bi-buildings"></i></span>
         <div>
@@ -78,7 +78,7 @@ tenants.forEach(function(t) {
         </div>
       </div>
     </div>
-    <div class="col-sm-6 col-xl-3">
+    <div class="col-6 col-md-4">
       <div class="km-card km-set-stat h-100">
         <span class="km-set-stat__icon km-tone-green"><i class="bi bi-people"></i></span>
         <div>
@@ -88,37 +88,37 @@ tenants.forEach(function(t) {
         </div>
       </div>
     </div>
-    <div class="col-sm-6 col-xl-3">
+    <div class="col-6 col-md-4">
       <div class="km-card km-set-stat h-100">
         <span class="km-set-stat__icon km-tone-purple"><i class="bi bi-receipt"></i></span>
         <div>
           <div class="km-set-stat__label">Total Tagihan</div>
           <div class="km-set-stat__value"><%= formatRupiah(summary.invoices.total) %></div>
-          <div class="km-set-stat__sub"><%= paidPct %>% sudah lunas</div>
+          <div class="km-set-stat__sub"><%= paidPct %>% lunas<%= periodLabel ? ' · ' + periodLabel : '' %></div>
         </div>
       </div>
     </div>
-    <div class="col-sm-6 col-xl-3">
+    <div class="col-6 col-md-4">
       <div class="km-card km-set-stat h-100">
         <span class="km-set-stat__icon km-tone-green"><i class="bi bi-check2-circle"></i></span>
         <div>
           <div class="km-set-stat__label">Lunas</div>
           <div class="km-set-stat__value"><%= formatRupiah(summary.invoices.paid) %></div>
-          <div class="km-set-stat__sub">Sudah dibayar</div>
+          <div class="km-set-stat__sub"><%= periodLabel || 'Sudah dibayar' %></div>
         </div>
       </div>
     </div>
-    <div class="col-sm-6 col-xl-3">
+    <div class="col-6 col-md-4">
       <div class="km-card km-set-stat h-100">
         <span class="km-set-stat__icon km-tone-orange"><i class="bi bi-hourglass-split"></i></span>
         <div>
           <div class="km-set-stat__label">Belum Lunas</div>
           <div class="km-set-stat__value"><%= formatRupiah(summary.invoices.unpaid) %></div>
-          <div class="km-set-stat__sub">Tagihan outstanding</div>
+          <div class="km-set-stat__sub"><%= periodLabel || 'Tagihan outstanding' %></div>
         </div>
       </div>
     </div>
-    <div class="col-sm-6 col-xl-3">
+    <div class="col-6 col-md-4">
       <div class="km-card km-set-stat h-100">
         <span class="km-set-stat__icon km-tone-red"><i class="bi bi-shield-slash"></i></span>
         <div>
@@ -131,7 +131,7 @@ tenants.forEach(function(t) {
   </div>
 
   <div class="km-card km-tl-toolbar mb-3">
-    <form method="GET" action="/management/tenants" class="km-tl-toolbar__form">
+    <form method="GET" action="/management/tenants" class="km-tl-toolbar__form" id="tenantListPeriodForm">
       <div class="km-tl-search">
         <i class="bi bi-search" aria-hidden="true"></i>
         <input type="search" id="tenantSearchInput" class="form-control"
@@ -139,7 +139,7 @@ tenants.forEach(function(t) {
                aria-label="Cari tenant">
       </div>
       <div class="km-tl-period">
-        <span class="km-tl-period__label"><i class="bi bi-calendar3"></i> Periode</span>
+        <span class="km-tl-period__label"><i class="bi bi-calendar3"></i> Periode tagihan</span>
         <select name="month" class="form-select" aria-label="Bulan" title="Bulan">
           <option value="all" <%= String(selectedMonth) === 'all' ? 'selected' : '' %>>Satu tahun</option>
           <% for (let m = 1; m <= 12; m++) { %>
@@ -151,9 +151,6 @@ tenants.forEach(function(t) {
             <option value="<%= y %>" <%= selectedYear === y ? 'selected' : '' %>><%= y %></option>
           <% } %>
         </select>
-        <button type="submit" class="btn btn-km-primary" title="Terapkan periode">
-          <i class="bi bi-funnel"></i> Terapkan
-        </button>
       </div>
     </form>
   </div>
@@ -377,6 +374,15 @@ tenants.forEach(function(t) {
     modal.addEventListener('shown.bs.modal', function () { input.focus(); input.select(); });
     modal.addEventListener('hidden.bs.modal', function () { input.value = original; });
   });
+})();
+
+(function () {
+  var periodForm = document.getElementById('tenantListPeriodForm');
+  if (periodForm) {
+    periodForm.querySelectorAll('select').forEach(function (sel) {
+      sel.addEventListener('change', function () { periodForm.submit(); });
+    });
+  }
 })();
 
 (function () {

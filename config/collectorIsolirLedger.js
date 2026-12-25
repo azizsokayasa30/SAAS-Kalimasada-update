@@ -397,11 +397,11 @@ async function backfillOpenSuspended(billingManager, tenantId, customerIds) {
  * Isolir yang sudah lewat 2 bulan dan pelanggan BELUM aktif lagi → Nonaktif otomatis.
  *
  * Aturan:
- * - Jam mulai dari Isolir PERTAMA di episode (MIN bulan ledger).
+ * - Jam mulai dari Isolir PERTAMA di episode yang masih terbuka (MIN bulan ledger yang belum di-roll).
  * - Jika sekarang >= bulan_pertama + 2 dan status masih suspended/isolir → set inactive.
  * - Isolir ulang tanpa sempat aktif lagi TIDAK menunda Nonaktif.
- * - Kalau sudah sempat aktif lalu Isolir lagi, episode baru = bulan Isolir terbaru
- *   (ditandai ledger setelah status aktif; praktis: jika masih suspended terus, pakai MIN).
+ * - Kalau sudah sempat aktif lalu Isolir lagi, episode lama sudah di-roll, jadi episode baru
+ *   dihitung dari bulan Isolir yang masih terbuka. Ledger lama yang sudah di-roll tidak dipakai.
  *
  * Contoh: Isolir Oktober, masih Isolir di Desember → Nonaktif otomatis.
  */
@@ -447,6 +447,7 @@ async function ensureMonthRollover(billingManager, tenantId) {
             `SELECT customer_id, MIN(year * 100 + month) AS earliest_key
              FROM customer_isolir_ledger
              WHERE tenant_id = ?
+               AND rolled_to_nonaktif_at IS NULL
              GROUP BY customer_id
              HAVING MIN(year * 100 + month) <= ?`,
             [tid, cutoffKey]

@@ -21,6 +21,26 @@ const dbPath = path.join(__dirname, '../../data/billing.db');
 const db = new sqlite3.Database(dbPath);
 db.run('PRAGMA busy_timeout = 8000');
 
+/** Cache singkat notifikasi mobile — poll APK sering, kurangi tekanan SQLite/CPU. */
+const NOTIF_CACHE_TTL_MS = 15000;
+const _notifCache = new Map();
+function getNotifCache(key) {
+    const hit = _notifCache.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.ts > NOTIF_CACHE_TTL_MS) {
+        _notifCache.delete(key);
+        return null;
+    }
+    return hit.payload;
+}
+function setNotifCache(key, payload) {
+    _notifCache.set(key, { ts: Date.now(), payload });
+    if (_notifCache.size > 500) {
+        const oldest = _notifCache.keys().next().value;
+        _notifCache.delete(oldest);
+    }
+}
+
 function pingInstallProgress() {
     try {
         require('../../config/installationJobHelpers').notifyAdminInstallProgress();
@@ -1545,16 +1565,27 @@ router.get('/customers', verifyToken, allowFieldOps, async (req, res) => {
     const params = [];
     let where = '1=1';
     let activePppoeLoginSet = new Set();
+    let pppoeProbeOk = false;
     try {
-        const { getActivePppoeLoginNamesSet } = require('../../config/mikrotik');
-        // Sama sumber online dengan /admin/mikrotik. Cold-start di mikrotik.js menunggu sampai ~10s;
-        // maxWait di sini hanya batas stale-while-revalidate (bukan cold empty → semua Offline).
-        activePppoeLoginSet = await getActivePppoeLoginNamesSet({
+        const { getActivePppoeLoginNamesSetWithUptimeMap } = require('../../config/mikrotik');
+        // Scan /ppp/active meski SKIP_HEAVY — kalau tidak, filter Online jadi AND 1=0 (list kosong).
+        const batch = await getActivePppoeLoginNamesSetWithUptimeMap({
             maxWaitMs: 9000,
-            mikrotikTimeoutMs: 9000
+            mikrotikTimeoutMs: 9000,
+            namesOnly: true,
+            skipMikrotik: false,
+            forceRefresh: false
         });
+        activePppoeLoginSet = batch.names || new Set();
+        pppoeProbeOk = batch.ok === true && activePppoeLoginSet.size > 0;
+        if (!pppoeProbeOk) {
+            logger.warn(
+                `[mobile-adapter] customers PPPoE probe tidak andal (ok=${batch.ok}, size=${activePppoeLoginSet.size})`
+            );
+        }
     } catch (e) {
         logger.warn('[mobile-adapter] customers PPPoE active set:', e.message || e);
+        pppoeProbeOk = false;
     }
     const activePppoeLogins = Array.from(activePppoeLoginSet || [])
         .map((name) => String(name || '').trim().toLowerCase())
@@ -1563,14 +1594,18 @@ router.get('/customers', verifyToken, allowFieldOps, async (req, res) => {
     const customerLoginExpr = "LOWER(TRIM(COALESCE(NULLIF(c.pppoe_username, ''), NULLIF(c.username, ''), '')))";
     const addConnectionFilter = () => {
         if (connectionFilter === 'online') {
-            if (activePppoeLogins.length === 0) {
-                where += ' AND 1=0';
+            if (!pppoeProbeOk || activePppoeLogins.length === 0) {
+                // Probe gagal / kosong: jangan AND 1=0 (bikin list Total Pelanggan kosong).
+                // Biarkan tanpa filter koneksi; kartu Online tetap 0 via connection_summary.
                 return;
             }
             where += ` AND ${customerLoginExpr} IN (${activePppoeLogins.map(() => '?').join(',')})`;
             params.push(...activePppoeLogins);
         } else if (connectionFilter === 'offline') {
-            if (activePppoeLogins.length === 0) return;
+            if (!pppoeProbeOk || activePppoeLogins.length === 0) {
+                // Probe gagal: tampilkan semua (jangan kosongkan list).
+                return;
+            }
             where += ` AND (${customerLoginExpr} = '' OR ${customerLoginExpr} NOT IN (${activePppoeLogins.map(() => '?').join(',')}))`;
             params.push(...activePppoeLogins);
         }
@@ -1793,16 +1828,31 @@ router.get('/customers', verifyToken, allowFieldOps, async (req, res) => {
         const list = (enriched || []).map((r) => {
             const safe = sqliteJsonSafeRow(r);
             const login = String(safe.pppoe_username || safe.username || '').trim().toLowerCase();
+            let pppoeActive = null;
+            if (login && pppoeProbeOk) {
+                pppoeActive = activePppoeLoginSet.has(login);
+            } else if (login && !pppoeProbeOk) {
+                pppoeActive = null;
+            } else {
+                pppoeActive = false;
+            }
             return {
                 ...safe,
                 area: resolveCustomerAreaLabel(safe),
-                pppoe_active: login ? activePppoeLoginSet.has(login) : false,
+                pppoe_active: pppoeActive,
                 ip_address: safe.pppoe_username ? 'PPPoE' : 'DHCP/Dynamic'
             };
         });
         const totalCount = summaryRow ? parseInt(summaryRow.total_count, 10) || 0 : 0;
         const connectionTotal = connectionSummaryRow ? parseInt(connectionSummaryRow.total_count, 10) || 0 : 0;
-        const connectionOnline = connectionSummaryRow ? parseInt(connectionSummaryRow.online_count, 10) || 0 : 0;
+        const connectionOnline = pppoeProbeOk
+            ? connectionSummaryRow
+                ? parseInt(connectionSummaryRow.online_count, 10) || 0
+                : 0
+            : 0;
+        const connectionOffline = pppoeProbeOk
+            ? Math.max(0, connectionTotal - connectionOnline)
+            : 0;
         return res.json({
             success: true,
             data: list,
@@ -1819,7 +1869,8 @@ router.get('/customers', verifyToken, allowFieldOps, async (req, res) => {
             connection_summary: {
                 total: connectionTotal,
                 online: connectionOnline,
-                offline: Math.max(0, connectionTotal - connectionOnline)
+                offline: connectionOffline,
+                probe_ok: pppoeProbeOk
             }
         });
     } catch (err) {
@@ -1972,6 +2023,10 @@ router.get('/customers/:customerId/ppp-session', verifyToken, requireTechnician,
 
 /** Trafik PPPoE satu pelanggan (hanya dipanggil dari layar detail, bukan daftar). */
 async function respondCustomerPppoeTraffic(res, customerId, tenantId) {
+    // Dipisah dari SKIP_HEAVY supaya bisa di-on mipil (on-demand, bukan poll massal).
+    if (String(process.env.SKIP_CUSTOMER_PPPOE_TRAFFIC || '').trim() === '1') {
+        return res.json({ success: true, paused: true, data: { rx_mbps: 0, tx_mbps: 0, message: 'trafik di-pause sementara' } });
+    }
     const customer = await new Promise((resolve, reject) => {
         db.get(
             'SELECT id, pppoe_username, username FROM customers WHERE id = ? AND tenant_id = ?',
@@ -5881,6 +5936,10 @@ function sqlTechnicianNotificationTenantScope(alias) {
 
 // --- Notifikasi tugas (admin → teknisi, in-app + badge di mobile) ---
 router.get('/notifications', verifyToken, requireTechnician, (req, res) => {
+    // Dipisah dari SKIP_HEAVY supaya bisa di-on mipil (tanpa menghidupkan monitor PPPoE).
+    if (String(process.env.SKIP_MOBILE_NOTIFICATIONS || '').trim() === '1') {
+        return res.json({ success: true, paused: true, data: { items: [], unread_count: 0 } });
+    }
     const roleNt = req.user && req.user.role;
     if (roleNt === 'admin') {
         return res.json({ success: true, data: { items: [], unread_count: 0 } });
@@ -5892,11 +5951,15 @@ router.get('/notifications', verifyToken, requireTechnician, (req, res) => {
     if (!techId) {
         return res.status(400).json({ success: false, message: 'ID teknisi tidak valid' });
     }
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const limit = Math.min(40, Math.max(1, parseInt(req.query.limit, 10) || 30));
     const tenantId = resolveReqTenantId(req);
     if (tenantId == null) {
         return res.status(400).json({ success: false, message: 'Konteks tenant wajib' });
     }
+    const cacheKey = `tech:${tenantId}:${techId}:${limit}`;
+    const cached = getNotifCache(cacheKey);
+    if (cached) return res.json(cached);
+
     const tenantScope = sqlTechnicianNotificationTenantScope('technician_field_notifications');
     const tenantParams = [tenantId, tenantId];
 
@@ -5932,7 +5995,9 @@ router.get('/notifications', verifyToken, requireTechnician, (req, res) => {
                         created_at: r.created_at,
                         unread: !r.read_at
                     }));
-                    res.json({ success: true, data: { items, unread_count } });
+                    const payload = { success: true, data: { items, unread_count } };
+                    setNotifCache(cacheKey, payload);
+                    res.json(payload);
                 }
             );
         }
@@ -6133,20 +6198,37 @@ router.get('/network-map', verifyToken, requireTechnician, async (req, res) => {
 
         let onlineLoginSet = new Set();
         let pppoeUptimeByLogin = Object.create(null);
+        // Probe andal? Kalau gagal/timeout/empty di rem SKIP_HEAVY → jangan warnai semua merah.
+        let pppoeProbeOk = false;
         try {
             const { getActivePppoeLoginNamesSetWithUptimeMap } = require('../../config/mikrotik');
             const batch = await withTimeout(
                 getActivePppoeLoginNamesSetWithUptimeMap({
                     maxWaitMs: 9000,
-                    mikrotikTimeoutMs: 9000
+                    mikrotikTimeoutMs: 9000,
+                    // Peta butuh status asli: scan /ppp/active meski rem SKIP_HEAVY aktif.
+                    skipMikrotik: false,
+                    forceRefresh: true
                 }),
                 MIKROTIK_NETWORK_MAP_TIMEOUT_MS,
                 'MikroTik PPPoE'
             );
             onlineLoginSet = batch.names || new Set();
             pppoeUptimeByLogin = batch.uptimeByLogin || Object.create(null);
+            // ok=false / 0 sesi setelah scan paksa → jangan merah massal.
+            pppoeProbeOk = batch.ok === true && onlineLoginSet.size > 0;
+            if (!pppoeProbeOk) {
+                logger.warn(
+                    `[mobile-adapter] network-map PPPoE probe tidak andal (ok=${batch.ok}, size=${onlineLoginSet.size}) — status down ditahan`
+                );
+            } else {
+                logger.info(
+                    `[mobile-adapter] network-map PPPoE online=${onlineLoginSet.size}`
+                );
+            }
         } catch (e) {
             logger.warn('[mobile-adapter] network-map PPPoE batch:', e.message || e);
+            pppoeProbeOk = false;
         }
         const enrichedCustomers = (customers || []).map((r) => {
             const login =
@@ -6154,11 +6236,12 @@ router.get('/network-map', verifyToken, requireTechnician, async (req, res) => {
                 (r.username && String(r.username).trim()) ||
                 '';
             let pppoeActive = null;
-            if (login) {
+            if (login && pppoeProbeOk) {
                 const loginKey = String(login).toLowerCase();
                 pppoeActive = onlineLoginSet.has(loginKey) || onlineLoginSet.has(login);
             }
-            const networkDown = pppoeActive === false;
+            // Hanya tandai down jika probe sukses dan login jelas tidak di sesi aktif.
+            const networkDown = pppoeProbeOk && pppoeActive === false;
             const uptimeDisplay =
                 login && pppoeActive === true
                     ? pppoeUptimeByLogin[String(login).toLowerCase()] || null
@@ -6167,7 +6250,11 @@ router.get('/network-map', verifyToken, requireTechnician, async (req, res) => {
                 ...sqliteJsonSafeRow(r),
                 pppoe_active: pppoeActive,
                 network_down: networkDown,
-                down_reason: networkDown ? 'PPPoE inactive' : null,
+                down_reason: networkDown
+                    ? 'PPPoE inactive'
+                    : !pppoeProbeOk && login
+                      ? 'PPPoE status unknown'
+                      : null,
                 pppoe_uptime_display: uptimeDisplay
             };
         });
@@ -6220,6 +6307,14 @@ router.get('/network-map', verifyToken, requireTechnician, async (req, res) => {
 
 router.get('/network-status', verifyToken, requireTechnician, async (req, res) => {
     try {
+        // Ikuti SKIP_DASHBOARD_MIKROTIK saja (bukan SKIP_HEAVY) agar kartu NAS/ether1-ISP di APK bisa hidup.
+        if (String(process.env.SKIP_DASHBOARD_MIKROTIK || '').trim() === '1') {
+            return res.json({
+                success: true,
+                paused: true,
+                data: { routers: [], auth_mode: null, preferred_interface: null, message: 'network-status di-pause sementara' }
+            });
+        }
         const {
             getUserAuthModeAsync,
             getMikrotikConnectionForRouter
@@ -6272,10 +6367,13 @@ router.get('/network-status', verifyToken, requireTechnician, async (req, res) =
                 if (v && !out.includes(v)) out.push(v);
             };
             add(p);
-            if (key === 'ether1-isp' || key === 'ether1' || key.includes('isp') && key.includes('ether1')) {
+            // ether1 dulu, SFP cadangan — di Merden dll. ISP = ether1;
+            // di Dell (tanpa ether1-ISP / ether1 ambigu) baru jatuh ke SFP+1.
+            if (key === 'ether1-isp' || key === 'ether1' || (key.includes('isp') && key.includes('ether1'))) {
+                add('ether1-ISP');
+                add('ether1');
                 add('SFP+1');
                 add('sfp-sfpplus1');
-                add('ether1');
             }
             if (key === 'sfp-sfpplus1' || key === 'sfp+1' || key === 'sfpplus1') {
                 add('SFP+1');
@@ -6310,16 +6408,18 @@ router.get('/network-status', verifyToken, requireTechnician, async (req, res) =
                 if (hit) return hit;
             }
 
-            // Fallback: interface fisik SFP/ether (bukan vlan/pppoe/bridge) dengan preferensi SFP+
+            // Fallback: fisik SFP/ether — ikut preferensi (ether1-ISP → ether dulu).
             const physical = names.filter((n) => {
                 const k = n.toLowerCase();
-                return (
-                    k.startsWith('sfp') ||
-                    /^ether\d+/i.test(n)
-                );
+                return k.startsWith('sfp') || /^ether\d+/i.test(n);
             });
             const sfp = physical.find((n) => /^sfp\+/i.test(n) || /^sfp-sfpplus/i.test(n));
-            return sfp || physical[0] || preferred;
+            const eth = physical.find((n) => /^ether\d+/i.test(n));
+            const wantEther =
+                normalizeIfaceKey(preferred).includes('ether') ||
+                normalizeIfaceKey(preferred).includes('isp');
+            if (wantEther) return eth || sfp || physical[0] || preferred;
+            return sfp || eth || physical[0] || preferred;
         };
 
         const readMainInterfaceMbps = async (conn, preferredIface) => {
@@ -6327,6 +6427,7 @@ router.get('/network-status', verifyToken, requireTechnician, async (req, res) =
             const resolved = await resolveExistingInterface(conn, preferredIface);
             const tryNames = [...new Set([resolved, ...ifaceAliasCandidates(preferredIface)])];
             let lastError = null;
+            let zeroHit = null;
             for (const ifaceName of tryNames) {
                 try {
                     const monitor = await conn.write('/interface/monitor-traffic', [
@@ -6335,15 +6436,21 @@ router.get('/network-status', verifyToken, requireTechnician, async (req, res) =
                     ]);
                     const m = monitor && monitor[0] ? monitor[0] : null;
                     if (!m) continue;
-                    return {
+                    const hit = {
                         rx_mbps: bitsToMbps(m['rx-bits-per-second']),
                         tx_mbps: bitsToMbps(m['tx-bits-per-second']),
                         interface: ifaceName
                     };
+                    // 0/0: coba kandidat lain dulu (mis. sfp kosong, ether1 aktif).
+                    if ((hit.rx_mbps > 0 || hit.tx_mbps > 0) || tryNames.length === 1) {
+                        return hit;
+                    }
+                    if (!zeroHit) zeroHit = hit;
                 } catch (e) {
                     lastError = e;
                 }
             }
+            if (zeroHit) return zeroHit;
             logger.warn(
                 `[mobile-adapter] network-status traffic ${preferredIface}→${resolved}:`,
                 (lastError && lastError.message) || lastError || 'no data'
@@ -6361,10 +6468,11 @@ router.get('/network-status', verifyToken, requireTechnician, async (req, res) =
                 const name = r.name || r.nas_identifier || r.nas_ip || `Router ${r.id}`;
                 try {
                     const connPromise = getMikrotikConnectionForRouter(r);
+                    // 1.5s terlalu ketat — Dell sering sehat tapi kena race → false offline + backoff.
                     const conn = await Promise.race([
                         connPromise,
                         new Promise((_, reject) =>
-                            setTimeout(() => reject(new Error('network-status connect timeout')), 1500)
+                            setTimeout(() => reject(new Error('network-status connect timeout')), 8000)
                         ),
                     ]);
                     if (!conn) {
@@ -6388,12 +6496,14 @@ router.get('/network-status', verifyToken, requireTechnician, async (req, res) =
                     ]);
                     const activeCount = Array.isArray(actives) ? actives.length : 0;
                     const totalSecrets = Array.isArray(secrets) ? secrets.length : 0;
+                    // RADIUS / secret lokal sedikit: jangan tampilkan 264/6 — total ≥ active.
+                    const totalCount = Math.max(totalSecrets, activeCount);
                     return {
                         id: r.id,
                         name,
                         active: activeCount,
-                        offline: Math.max(totalSecrets - activeCount, 0),
-                        total: totalSecrets,
+                        offline: Math.max(totalCount - activeCount, 0),
+                        total: totalCount,
                         main_interface: traffic.interface || preferredInterface,
                         // Mbps rate interface utama saja (sama rumus web: bits/s / 1e6)
                         rx_mbps: Number(traffic.rx_mbps) || 0,
@@ -6428,9 +6538,16 @@ router.get('/network-status', verifyToken, requireTechnician, async (req, res) =
             { active: 0, offline: 0, total: 0 }
         );
 
-        const resolvedMain =
-            (routerStats.find((r) => r.status === 'online' && r.main_interface) || {}).main_interface ||
-            preferredInterface;
+        // Prefer NAS utama (Dell/R630) agar main_interface tidak tertukar ether1 POP lain.
+        const primaryOnline =
+            routerStats.find(
+                (r) =>
+                    r.status === 'online' &&
+                    r.main_interface &&
+                    /dell|r630|skynet/i.test(String(r.name || ''))
+            ) ||
+            routerStats.find((r) => r.status === 'online' && r.main_interface);
+        const resolvedMain = (primaryOnline && primaryOnline.main_interface) || preferredInterface;
 
         return res.json({
             success: true,
@@ -6439,6 +6556,7 @@ router.get('/network-status', verifyToken, requireTechnician, async (req, res) =
             main_interface: resolvedMain,
             summary,
             routers: routerStats
+            // olts sengaja tidak dikirim — menu OLT APK tetap kosong seperti versi sebelumnya
         });
     } catch (e) {
         logger.error('[mobile-adapter] network-status:', e);
@@ -6902,11 +7020,17 @@ const COLLECTOR_NOTIF_TAGIH_VISIBLE = `
 `;
 
 router.get('/collector/notifications', verifyToken, requireCollector, (req, res) => {
+    if (String(process.env.SKIP_MOBILE_NOTIFICATIONS || '').trim() === '1') {
+        return res.json({ success: true, paused: true, data: { items: [], unread_count: 0 } });
+    }
     const collectorId = parseCollectorId(req);
     if (!Number.isFinite(collectorId)) {
         return res.status(400).json({ success: false, message: 'ID kolektor tidak valid' });
     }
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const limit = Math.min(40, Math.max(1, parseInt(req.query.limit, 10) || 30));
+    const cacheKey = `col:${collectorId}:${limit}`;
+    const cached = getNotifCache(cacheKey);
+    if (cached) return res.json(cached);
     db.get(
         `SELECT COUNT(*) AS c
          FROM collector_field_notifications n
@@ -6942,7 +7066,9 @@ router.get('/collector/notifications', verifyToken, requireCollector, (req, res)
                         created_at: r.created_at,
                         unread: !r.read_at
                     }));
-                    res.json({ success: true, data: { items, unread_count } });
+                    const payload = { success: true, data: { items, unread_count } };
+                    setNotifCache(cacheKey, payload);
+                    res.json(payload);
                 }
             );
         }

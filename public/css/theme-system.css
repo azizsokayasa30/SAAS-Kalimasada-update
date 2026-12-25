@@ -586,19 +586,29 @@ a:hover { color: var(--accent-hover); }
   width: 100%;
   padding: 7px 12px;
   border-radius: var(--sb-radius);
-  border: 1px solid rgba(255,255,255,0.1);
-  background: rgba(255,255,255,0.05);
+  border: 1px solid var(--sb-border, rgba(255,255,255,0.1));
+  background: transparent;
   color: var(--sb-muted);
   font-size: 12px;
   font-weight: 500;
-  font-family: 'Inter', sans-serif;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
   cursor: pointer;
   transition: all 200ms ease;
   margin-bottom: 6px;
+  text-transform: none;
+  letter-spacing: 0;
 }
 .sb #globalThemeToggle:hover {
-  background: rgba(255,255,255,0.1);
+  background: var(--sb-bg-hover, rgba(255,255,255,0.1));
   color: var(--sb-text);
+  border-color: rgba(37, 99, 235, 0.35);
+}
+html[data-theme="dark"] .sb #globalThemeToggle {
+  border-color: rgba(255,255,255,0.1);
+  background: rgba(255,255,255,0.05);
+}
+html[data-theme="dark"] .sb #globalThemeToggle:hover {
+  background: rgba(255,255,255,0.1);
   border-color: rgba(255,255,255,0.2);
 }
 .sb #globalThemeToggle i {

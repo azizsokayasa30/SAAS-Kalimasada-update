@@ -14,6 +14,15 @@ const MYSQL_DB = process.env.RADIUS_MYSQL_DATABASE || 'radius';
 
 let _lastSync = 0;
 const MIN_SYNC_INTERVAL_MS = 2000;
+let _mysqlCliMissing = null;
+let _disabledLogged = false;
+
+function isRadiusMysqlSyncDisabled() {
+    // Hanya flag khusus — jangan ikut SKIP_HEAVY supaya bisa diuji mipil.
+    // Jika CLI mysql tidak ada, syncRadiusSqliteToMysql tetap fail-fast skip.
+    const v = String(process.env.SKIP_RADIUS_MYSQL_SYNC || '').trim();
+    return v === '1' || v.toLowerCase() === 'true';
+}
 
 function runMysql(sql) {
     return execFileAsync(
@@ -24,6 +33,30 @@ function runMysql(sql) {
 }
 
 async function syncRadiusSqliteToMysql({ force = false } = {}) {
+    // Server ini pakai FreeRADIUS SQLite — spawn mysql yang tidak ada hanya mengunci event loop.
+    if (isRadiusMysqlSyncDisabled()) {
+        if (!_disabledLogged) {
+            _disabledLogged = true;
+            logger.warn('[RADIUS-MYSQL-SYNC] dinonaktifkan (SKIP_RADIUS_MYSQL_SYNC / SKIP_HEAVY_MONITORS)');
+        }
+        return { skipped: true, reason: 'disabled' };
+    }
+    if (_mysqlCliMissing === null) {
+        try {
+            await execFileAsync('mysql', ['--version'], { timeout: 2000 });
+            _mysqlCliMissing = false;
+        } catch (_) {
+            _mysqlCliMissing = true;
+        }
+    }
+    if (_mysqlCliMissing) {
+        if (!_disabledLogged) {
+            _disabledLogged = true;
+            logger.warn('[RADIUS-MYSQL-SYNC] CLI mysql tidak ada — sync di-skip permanen (pakai SQLite RADIUS)');
+        }
+        return { skipped: true, reason: 'mysql-cli-missing' };
+    }
+
     const now = Date.now();
     if (!force && now - _lastSync < MIN_SYNC_INTERVAL_MS) {
         return { skipped: true };

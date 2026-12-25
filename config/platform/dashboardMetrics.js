@@ -233,8 +233,29 @@ async function readMainInterfaceMbps(conn, preferredIface) {
     return { rx_mbps: 0, tx_mbps: 0, interface: resolved || preferredIface };
 }
 
+function isMikrotikLightProbeMode() {
+    return (
+        String(process.env.SKIP_HEAVY_MONITORS || '').trim() === '1' ||
+        String(process.env.MGMT_METRICS_TCP_ONLY || '').trim() === '1'
+    );
+}
+
+async function mapPool(items, concurrency, worker) {
+    const results = new Array(items.length);
+    let next = 0;
+    const runners = Array.from({ length: Math.max(1, concurrency) }, async () => {
+        while (next < items.length) {
+            const i = next++;
+            results[i] = await worker(items[i], i);
+        }
+    });
+    await Promise.all(runners);
+    return results;
+}
+
 async function probeRouter(router, preferredInterface) {
     const name = router.name || router.nas_identifier || router.nas_ip || `NAS ${router.id}`;
+    const port = parseInt(router.port || router.nas_port || 8728, 10) || 8728;
     const base = {
         id: router.id,
         name,
@@ -250,6 +271,17 @@ async function probeRouter(router, preferredInterface) {
         error: null,
     };
 
+    const tcpUp = await probeHostPort(router.nas_ip, port);
+    if (!tcpUp) {
+        base.error = 'TCP tidak merespons';
+        return base;
+    }
+
+    if (isMikrotikLightProbeMode()) {
+        base.status = 'online';
+        return base;
+    }
+
     try {
         const conn = await Promise.race([
             getMikrotikConnectionForRouter(router),
@@ -258,7 +290,8 @@ async function probeRouter(router, preferredInterface) {
             ),
         ]);
         if (!conn) {
-            base.error = 'Koneksi gagal';
+            base.status = 'online';
+            base.error = 'Koneksi API gagal';
             return base;
         }
 
@@ -274,7 +307,8 @@ async function probeRouter(router, preferredInterface) {
         base.main_interface = traffic.interface || preferredInterface;
         return base;
     } catch (err) {
-        base.error = err.message || 'Tidak merespons';
+        base.status = 'online';
+        base.error = err.message || 'API tidak merespons';
         return base;
     }
 }
@@ -431,8 +465,9 @@ async function getLiveNetworkMetrics() {
         listRoutersWithTenants(),
         getCustomerCountByTenant(),
     ]);
-    const probes = await Promise.all(
-        routers.map((router) => probeRouter(router, preferredInterface))
+    const probeConcurrency = isMikrotikLightProbeMode() ? 8 : 2;
+    const probes = await mapPool(routers, probeConcurrency, (router) =>
+        probeRouter(router, preferredInterface)
     );
 
     const online = probes.filter((p) => p.status === 'online');

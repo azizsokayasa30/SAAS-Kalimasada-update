@@ -30,6 +30,25 @@ body.isp-dash {
     font-size: 14px;
 }
 
+/* Light theme defaults must win over the dark navy fallback above */
+html[data-theme="light"] body.isp-dash {
+    --isp-bg: #eef3f9;
+    --isp-bg-2: #f8fafc;
+    --isp-sidebar: #ffffff;
+    --isp-card: #ffffff;
+    --isp-card-solid: #ffffff;
+    --isp-border: rgba(15, 23, 42, 0.08);
+    --isp-text: #0f172a;
+    --isp-muted: #475569;
+    --isp-topbar: rgba(255, 255, 255, 0.92);
+    --isp-search: #ffffff;
+    --isp-shadow: 0 8px 22px rgba(15, 23, 42, 0.06);
+    --fg: #0f172a;
+    --fg-muted: #64748b;
+    --bg-card: #ffffff;
+    --border: rgba(15, 23, 42, 0.08);
+}
+
 body.isp-dash .container-fluid,
 body.isp-dash .main-content,
 body.isp-dash .row {
@@ -72,27 +91,37 @@ body.isp-dash .sb-header {
 }
 
 body.isp-dash .sb-brand-name,
-body.isp-dash .sb-time-value {
+body.isp-dash .sb-brand-tag,
+body.isp-dash .sb-time-value,
+body.isp-dash .sb-time-label {
     color: var(--isp-text) !important;
 }
 
-body.isp-dash .sb-section-title {
-    color: #64748b !important;
-    font-size: 11px !important;
-    letter-spacing: 0.08em !important;
+body.isp-dash .sb-brand-tag,
+body.isp-dash .sb-time-label,
+body.isp-dash .sb-section-title,
+body.isp-dash .sb-section-title > span:first-child {
+    color: var(--isp-muted) !important;
 }
 
-body.isp-dash .sb-item {
+body.isp-dash .sb-section-title {
+    font-size: 11px !important;
+    letter-spacing: 0.04em !important;
+}
+
+body.isp-dash .sb-item,
+body.isp-dash .sb-item .sb-item-text {
     color: var(--isp-muted) !important;
     border-radius: 10px !important;
     transition: background 180ms ease, color 180ms ease, transform 180ms ease !important;
 }
 
 body.isp-dash .sb-item i {
-    color: #64748b !important;
+    color: var(--isp-muted) !important;
 }
 
-body.isp-dash .sb-item:hover {
+body.isp-dash .sb-item:hover,
+body.isp-dash .sb-item:hover .sb-item-text {
     background: rgba(59, 130, 246, 0.1) !important;
     color: var(--isp-text) !important;
 }
@@ -103,7 +132,8 @@ body.isp-dash .sb-item.active i {
     opacity: 1 !important;
 }
 
-body.isp-dash .sb-item.active {
+body.isp-dash .sb-item.active,
+body.isp-dash .sb-item.active .sb-item-text {
     background: linear-gradient(90deg, rgba(59, 130, 246, 0.42), rgba(59, 130, 246, 0.12)) !important;
     color: #fff !important;
     border-color: transparent !important;
@@ -111,22 +141,97 @@ body.isp-dash .sb-item.active {
 }
 
 body.isp-dash .sb-count-badge {
-    background: #F43F5E !important;
-    color: #fff !important;
+    background: #e11d48 !important;
+    color: #ffffff !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.95) !important;
+    box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.22), 0 2px 6px rgba(225, 29, 72, 0.35) !important;
 }
 
 body.isp-dash .sb-hamburger,
-body.isp-dash .sb-action-btn {
+body.isp-dash .sb-action-btn,
+body.isp-dash #globalThemeToggle {
     border-color: var(--isp-border) !important;
     color: var(--isp-muted) !important;
     background: transparent !important;
 }
 
 body.isp-dash .sb-action-btn:hover,
-body.isp-dash .sb-hamburger:hover {
-    color: #fff !important;
+body.isp-dash .sb-hamburger:hover,
+body.isp-dash #globalThemeToggle:hover {
+    color: var(--isp-text) !important;
     border-color: rgba(59, 130, 246, 0.45) !important;
     background: rgba(59, 130, 246, 0.12) !important;
+}
+
+/* Light sidebar — putih + teks gelap (mengalahkan fallback dark navy) */
+html[data-theme="light"] body.isp-dash #adminSidebar,
+html[data-theme="light"] body.isp-dash .sb,
+html[data-theme="light"] body.isp-dash .sb-mobile-navbar {
+    background: linear-gradient(180deg, #ffffff 0%, #f5f9ff 45%, #eaf3ff 100%) !important;
+    border-color: rgba(15, 23, 42, 0.08) !important;
+    color: #0f172a !important;
+    box-shadow: 10px 0 28px rgba(15, 23, 42, 0.05);
+}
+
+html[data-theme="light"] body.isp-dash .sb-brand-name,
+html[data-theme="light"] body.isp-dash .sb-time-value {
+    color: #0f172a !important;
+}
+
+html[data-theme="light"] body.isp-dash .sb-brand-tag,
+html[data-theme="light"] body.isp-dash .sb-time-label,
+html[data-theme="light"] body.isp-dash .sb-section-title,
+html[data-theme="light"] body.isp-dash .sb-section-title > span:first-child,
+html[data-theme="light"] body.isp-dash .sb-item,
+html[data-theme="light"] body.isp-dash .sb-item .sb-item-text,
+html[data-theme="light"] body.isp-dash .sb-item > i,
+html[data-theme="light"] body.isp-dash .sb-action-btn,
+html[data-theme="light"] body.isp-dash .sb-action-btn > span,
+html[data-theme="light"] body.isp-dash .sb-action-btn > i,
+html[data-theme="light"] body.isp-dash #globalThemeToggle,
+html[data-theme="light"] body.isp-dash #globalThemeToggle > span {
+    color: #334155 !important;
+}
+
+html[data-theme="light"] body.isp-dash .sb-count-badge,
+html[data-theme="dark"] body.isp-dash .sb-count-badge,
+body.isp-dash .sb-count-badge {
+    background: #e11d48 !important;
+    color: #ffffff !important;
+}
+
+html[data-theme="light"] body.isp-dash .sb-item:hover,
+html[data-theme="light"] body.isp-dash .sb-item:hover .sb-item-text {
+    background: #e8f2ff !important;
+    color: #0f172a !important;
+}
+
+html[data-theme="light"] body.isp-dash .sb-item:hover i {
+    color: #2563eb !important;
+}
+
+html[data-theme="light"] body.isp-dash .sb-item.active,
+html[data-theme="light"] body.isp-dash .sb-item.active .sb-item-text {
+    background: #2563eb !important;
+    color: #fff !important;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.28) !important;
+}
+
+html[data-theme="light"] body.isp-dash .sb-item.active i {
+    color: #fff !important;
+}
+
+html[data-theme="light"] body.isp-dash .sb-action-btn:hover,
+html[data-theme="light"] body.isp-dash .sb-hamburger:hover,
+html[data-theme="light"] body.isp-dash #globalThemeToggle:hover {
+    color: #0f172a !important;
+    background: #e8f2ff !important;
+    border-color: rgba(37, 99, 235, 0.35) !important;
+}
+
+html[data-theme="light"] body.isp-dash .sb-footer {
+    background: #f1f5f9 !important;
+    border-top-color: rgba(15, 23, 42, 0.08) !important;
 }
 
 @media (min-width: 768px) {
@@ -1128,22 +1233,13 @@ body.isp-dash .isp-error {
     }
 }
 
-/* Tema terang — mengikuti tombol tema sidebar */
+/* Tema terang — konten utama (sidebar sudah di-handle di blok di atas) */
 html[data-theme="light"] body.isp-dash {
-    --isp-bg: #eef3f9;
-    --isp-bg-2: #f8fafc;
-    --isp-card: #ffffff;
-    --isp-card-solid: #ffffff;
-    --isp-border: rgba(15, 23, 42, 0.08);
-    --isp-text: #0f172a;
-    --isp-muted: #64748b;
-    --isp-topbar: rgba(255, 255, 255, 0.92);
-    --isp-search: #ffffff;
-    --isp-shadow: 0 8px 22px rgba(15, 23, 42, 0.06);
-    --fg: #0f172a;
-    --fg-muted: #64748b;
-    --bg-card: #ffffff;
-    --border: rgba(15, 23, 42, 0.08);
+    background: var(--isp-bg) !important;
+    color: var(--isp-text) !important;
+}
+
+html[data-theme="light"] body.isp-dash .main-content {
     background: var(--isp-bg) !important;
     color: var(--isp-text) !important;
 }

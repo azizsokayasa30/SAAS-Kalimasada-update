@@ -5,6 +5,7 @@ import '../services/api_client.dart';
 import 'dart:convert';
 import 'customer_detail_screen.dart';
 import '../widgets/odp_map_marker.dart';
+import '../widgets/satellite_tile_layer.dart';
 
 class OdpDetailScreen extends StatefulWidget {
   final String odpId;
@@ -517,14 +518,10 @@ class _OdpDetailScreenState extends State<OdpDetailScreen> {
                                           109.724536,
                                     ),
                                     initialZoom: 16.0,
+                                    maxZoom: kSatelliteMapMaxZoom,
                                   ),
                                   children: [
-                                    TileLayer(
-                                      urlTemplate:
-                                          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-                                      userAgentPackageName:
-                                          'com.example.billing_kalimasada_mobile',
-                                    ),
+                                    const SatelliteTileLayer(),
                                     MarkerLayer(
                                       markers: [
                                         Marker(

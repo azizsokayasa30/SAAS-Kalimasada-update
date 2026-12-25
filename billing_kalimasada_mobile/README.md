@@ -34,12 +34,14 @@ flutter doctor -v
 
 ## Dua APK debug (lokal + production)
 
-Ada **2 flavor** supaya bisa dipasang bersamaan di HP:
+Ada **2 flavor**. Hanya `local` yang punya package beda (bisa dipasang bareng production):
 
 | Flavor | Nama di HP | Package | API |
 |--------|------------|---------|-----|
 | `local` | Kalimasada Lokal | `…billing_kalimasada_mobile.local` | `.env.local` → `http://127.0.0.1:4555` |
-| `production` | Kalimasada Prod (strings.xml) | `…billing_kalimasada_mobile.prod` | `.env.production` → `https://mobile.kalimasada-app.com` |
+| `production` | Kalimasada (strings.xml) | `com.example.billing_kalimasada_mobile` (**tanpa** `.prod`) | `.env.production` → `https://mobile.kalimasada-app.com` |
+
+> **Penting:** production **jangan** pakai `applicationIdSuffix` (mis. `.prod`). Kalau beda package, update OTA tidak menimpa app user di lapangan.
 
 Build keduanya sekaligus (PowerShell):
 

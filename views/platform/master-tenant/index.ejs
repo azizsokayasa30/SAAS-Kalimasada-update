@@ -11,7 +11,12 @@ const monthNamesId = ['Januari','Februari','Maret','April','Mei','Juni','Juli','
 const cyFilter = new Date().getFullYear();
 const loginHost = typeof tenantHostname !== 'undefined' ? tenantHostname : 'billing.kalimasada-app.com';
 const loginUser = (master.settings && master.settings.admin_username) ? master.settings.admin_username : 'admin';
-const loginPass = (master.settings && master.settings.admin_password) ? master.settings.admin_password : '';
+const loginPassRaw = (master.settings && master.settings.admin_password) ? String(master.settings.admin_password) : '';
+const loginPassPlain = (master.settings && master.settings.admin_password_plain) ? String(master.settings.admin_password_plain) : '';
+const loginPassHashed = /^\$2[aby]\$\d{2}\$/.test(loginPassRaw);
+const loginPass = (loginPassPlain && !/^\$2[aby]\$\d{2}\$/.test(loginPassPlain))
+  ? loginPassPlain
+  : (loginPassHashed ? '' : loginPassRaw);
 const masterInitials = String(master.name || 'M').split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0]; }).join('').toUpperCase();
 const paidPct = Number(sumInv.total) > 0 ? Math.round((Number(sumInv.paid) || 0) / Number(sumInv.total) * 100) : 0;
 const num = function (n) { return (Number(n) || 0).toLocaleString('id-ID'); };
@@ -31,6 +36,12 @@ const num = function (n) { return (Number(n) || 0).toLocaleString('id-ID'); };
   <% if (flash && flash.success === 'created') { %>
     <div class="alert alert-success">Master tenant berhasil dibuat.</div>
   <% } %>
+  <% if (flash && flash.success === 'credentials') { %>
+    <div class="alert alert-success">Username &amp; password admin master tenant berhasil diperbarui.</div>
+  <% } %>
+  <% if (flash && flash.error) { %>
+    <div class="alert alert-danger"><%= flash.error %></div>
+  <% } %>
 
   <section class="km-card km-mt-hero mb-3">
     <div class="km-mt-hero__main">
@@ -46,7 +57,7 @@ const num = function (n) { return (Number(n) || 0).toLocaleString('id-ID'); };
       </div>
     </div>
 
-    <div class="km-mt-cred">
+    <form method="POST" action="/management/master-tenant/credentials" class="km-mt-cred" autocomplete="off" id="masterCredForm">
       <div class="km-mt-cred__item">
         <span class="km-mt-cred__label">Alamat Login</span>
         <div class="km-mt-cred__value"><code><%= loginHost %></code>
@@ -54,21 +65,38 @@ const num = function (n) { return (Number(n) || 0).toLocaleString('id-ID'); };
         </div>
       </div>
       <div class="km-mt-cred__item">
-        <span class="km-mt-cred__label">Username</span>
-        <div class="km-mt-cred__value"><code><%= loginUser %></code>
-          <button type="button" class="km-mt-cred__btn js-copy" data-copy="<%= loginUser %>" title="Salin"><i class="bi bi-copy"></i></button>
+        <label class="km-mt-cred__label" for="masterAdminUser">Username</label>
+        <div class="km-mt-cred__value">
+          <code class="km-mt-cred__view" id="masterAdminUserText"><%= loginUser %></code>
+          <input type="text" id="masterAdminUser" name="admin_username" class="km-mt-cred__input km-mt-cred__edit"
+                 value="<%= loginUser %>" required pattern="[a-zA-Z0-9._-]+"
+                 title="Hanya huruf, angka, titik, strip, dan underscore"
+                 autocomplete="username" spellcheck="false">
+          <button type="button" class="km-mt-cred__btn js-copy" data-copy="<%= loginUser %>" data-copy-from="masterAdminUser" title="Salin"><i class="bi bi-copy"></i></button>
+          <button type="button" class="km-mt-cred__btn js-cred-edit" title="Ubah username" aria-label="Ubah username"><i class="bi bi-pencil"></i></button>
         </div>
       </div>
-      <% if (loginPass) { %>
-        <div class="km-mt-cred__item">
-          <span class="km-mt-cred__label">Password</span>
-          <div class="km-mt-cred__value"><code class="js-pass" data-pass="<%= loginPass %>">••••••••</code>
-            <button type="button" class="km-mt-cred__btn js-pass-toggle" title="Tampilkan"><i class="bi bi-eye"></i></button>
-            <button type="button" class="km-mt-cred__btn js-copy" data-copy="<%= loginPass %>" title="Salin"><i class="bi bi-copy"></i></button>
-          </div>
+      <div class="km-mt-cred__item">
+        <label class="km-mt-cred__label" for="masterAdminPass">Password</label>
+        <div class="km-mt-cred__value">
+          <code class="km-mt-cred__view" id="masterAdminPassText"><%= loginPass || '-' %></code>
+          <input type="text" id="masterAdminPass" name="admin_password" class="km-mt-cred__input km-mt-cred__edit"
+                 value="<%= loginPass %>" minlength="4"
+                 placeholder="Tulis password baru"
+                 autocomplete="new-password" spellcheck="false">
+          <% if (loginPass) { %>
+            <button type="button" class="km-mt-cred__btn js-copy" data-copy="<%= loginPass %>" data-copy-from="masterAdminPass" title="Salin"><i class="bi bi-copy"></i></button>
+          <% } %>
+          <button type="button" class="km-mt-cred__btn js-cred-edit" title="Ubah password" aria-label="Ubah password"><i class="bi bi-pencil"></i></button>
         </div>
-      <% } %>
-    </div>
+      </div>
+      <div class="km-mt-cred__actions">
+        <button type="submit" class="btn btn-km-primary btn-sm px-3">
+          <i class="bi bi-check2 me-1"></i> Simpan
+        </button>
+        <button type="button" class="btn btn-outline-secondary btn-sm px-3 js-cred-cancel">Batal</button>
+      </div>
+    </form>
   </section>
 
   <div class="row g-3 mb-3">
@@ -280,9 +308,36 @@ const num = function (n) { return (Number(n) || 0).toLocaleString('id-ID'); };
 
 <script>
 (function () {
+  var credForm = document.getElementById('masterCredForm');
+  var userInput = document.getElementById('masterAdminUser');
+  var passInput = document.getElementById('masterAdminPass');
+  var userText = document.getElementById('masterAdminUserText');
+  var passText = document.getElementById('masterAdminPassText');
+
+  function setCredEditing(on) {
+    if (!credForm) return;
+    credForm.classList.toggle('is-editing', !!on);
+    if (on && userInput) userInput.focus();
+  }
+
+  document.querySelectorAll('.js-cred-edit').forEach(function (btn) {
+    btn.addEventListener('click', function () { setCredEditing(true); });
+  });
+  var cancelBtn = document.querySelector('.js-cred-cancel');
+  if (cancelBtn) {
+    cancelBtn.addEventListener('click', function () {
+      if (userInput && userText) userInput.value = userText.textContent.trim();
+      if (passInput && passText) passInput.value = passText.textContent.trim() === '-' ? '' : passText.textContent.trim();
+      setCredEditing(false);
+    });
+  }
+
   document.querySelectorAll('.js-copy').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      var text = btn.getAttribute('data-copy') || '';
+      var fromId = btn.getAttribute('data-copy-from');
+      var fromEl = fromId ? document.getElementById(fromId) : null;
+      var editing = credForm && credForm.classList.contains('is-editing');
+      var text = (editing && fromEl) ? String(fromEl.value || '') : (btn.getAttribute('data-copy') || (fromEl ? String(fromEl.value || '') : ''));
       var done = function () {
         var icon = btn.querySelector('i');
         icon.className = 'bi bi-check2';
@@ -300,16 +355,6 @@ const num = function (n) { return (Number(n) || 0).toLocaleString('id-ID'); };
         ta.remove();
         done();
       }
-    });
-  });
-
-  document.querySelectorAll('.js-pass-toggle').forEach(function (btn) {
-    var code = btn.parentNode.querySelector('.js-pass');
-    btn.addEventListener('click', function () {
-      var shown = code.textContent !== '••••••••';
-      code.textContent = shown ? '••••••••' : code.getAttribute('data-pass');
-      btn.querySelector('i').className = shown ? 'bi bi-eye' : 'bi bi-eye-slash';
-      btn.title = shown ? 'Tampilkan' : 'Sembunyikan';
     });
   });
 

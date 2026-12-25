@@ -9882,9 +9882,263 @@ button.km-inv-action {
   color: var(--set-label);
 }
 
-.km-set .km-tl-period .form-select {
+.km-tl-mode {
+  display: inline-flex;
+  padding: 0.15rem;
+  border-radius: 999px;
+  background: var(--set-soft, #f1f5f9);
+  border: 1px solid var(--set-line, #e2e8f0);
+  gap: 0.15rem;
+}
+
+.km-tl-mode__btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--set-label, #64748b);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0.45rem 0.85rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.km-tl-mode__btn:hover {
+  color: var(--text-primary, #0f172a);
+}
+
+.km-tl-mode__btn.is-active {
+  background: #2563eb;
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.25);
+}
+
+[data-theme="dark"] .km-tl-mode__btn.is-active {
+  background: #3b82f6;
+}
+
+.km-set .km-tl-period .form-select,
+.km-main .km-tl-period .form-select {
   width: auto;
   min-width: 7.5rem;
+}
+
+/* ── Tenant detail page ── */
+.km-td-hero {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.km-td-hero__avatar {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: #fff;
+  background: linear-gradient(145deg, #2563eb, #1d4ed8);
+  flex-shrink: 0;
+}
+
+.km-td-hero__crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+  text-decoration: none;
+}
+
+.km-td-hero__crumb:hover {
+  color: #2563eb;
+}
+
+.km-td-hero__title {
+  margin: 0.15rem 0 0;
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--text-primary, #0f172a);
+  line-height: 1.2;
+}
+
+.km-td-hero__sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 0.25rem;
+  font-size: 0.82rem;
+  color: var(--text-muted, #64748b);
+}
+
+.km-td-hero__sub code {
+  font-size: 0.78rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 6px;
+  background: rgba(37, 99, 235, 0.08);
+  color: #1d4ed8;
+}
+
+.km-td-stats .km-set-stat__value {
+  font-size: 1.15rem;
+  word-break: break-word;
+}
+
+.km-td-dl {
+  margin: 0;
+  padding: 0.25rem 1.25rem 1.15rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.km-td-dl > div {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: start;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--set-line, #e2e8f0);
+}
+
+.km-td-dl > div:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.km-td-dl dt {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted, #64748b);
+}
+
+.km-td-dl dd {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-primary, #0f172a);
+  word-break: break-word;
+}
+
+.km-td-dl__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.km-td-info .km-set-head {
+  margin-bottom: 0;
+}
+
+/* ── Tenant detail: period filter (dropdown bulan + tahun) ── */
+.km-td-period,
+.km-set .km-card.km-td-period {
+  background: var(--set-card, var(--card-bg, #fff));
+  border: 1px solid var(--set-line, var(--card-border, #dbe3f0));
+  border-radius: 16px;
+  padding: 1rem 1.15rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.km-td-period__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.km-td-period__title {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.km-td-period__title strong {
+  display: block;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-primary, #0f172a);
+  line-height: 1.2;
+}
+
+.km-td-period__title span {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--text-muted, #64748b);
+}
+
+.km-td-period__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.km-td-period__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0;
+  min-width: 9rem;
+}
+
+.km-td-period__field span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted, #64748b);
+}
+
+.km-td-period__field .form-select {
+  min-width: 10rem;
+  min-height: 2.5rem;
+  border-radius: 10px;
+  border-color: #cbd5e1;
+  font-weight: 600;
+}
+
+.km-td-period__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.8rem;
+  border-radius: 999px;
+  background: rgba(22, 163, 74, 0.1);
+  border: 1px solid rgba(22, 163, 74, 0.25);
+  color: #166534;
+  font-size: 0.84rem;
+}
+
+.km-td-period__badge strong {
+  font-weight: 700;
+}
+
+[data-theme="dark"] .km-td-period {
+  background: rgba(30, 41, 59, 0.92);
+  border-color: rgba(51, 65, 85, 0.9);
+}
+
+[data-theme="dark"] .km-td-period__badge {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(34, 197, 94, 0.28);
+  color: #86efac;
 }
 
 /* Table header strip */
@@ -12708,6 +12962,47 @@ button.km-inv-action {
   gap: 0.6rem;
   flex: 1 1 480px;
   max-width: 680px;
+}
+
+.km-mt-cred__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  outline: none;
+  padding: 0;
+  background: transparent;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.km-mt-cred__input::placeholder {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.km-mt-cred:not(.is-editing) .km-mt-cred__edit,
+.km-mt-cred:not(.is-editing) .km-mt-cred__actions {
+  display: none;
+}
+
+.km-mt-cred.is-editing .km-mt-cred__view,
+.km-mt-cred.is-editing .js-cred-edit {
+  display: none;
+}
+
+.km-mt-cred.is-editing .km-mt-cred__item:focus-within {
+  border-color: rgba(59, 130, 246, 0.55);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
+}
+
+.km-mt-cred__actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.85rem;
 }
 
 @media (max-width: 767.98px) {

@@ -586,7 +586,15 @@ router.get('/tenants/:id', async (req, res) => {
         if (!tenant || tenant.is_master) return res.status(404).send('Tenant tidak ditemukan');
         const { getFullSettingsForTenantId } = require('../config/platform/tenantSettingsManager');
         const tenantSettings = await getFullSettingsForTenantId(tenant.id);
-        const usage = await tenantStore.getTenantStats(tenant.id);
+        const period = tenantStore.resolveStatsPeriod({
+            month: req.query.month,
+            year: req.query.year,
+        });
+        const usage = await tenantStore.getTenantStats(tenant.id, {
+            month: period.month,
+            year: period.year,
+            periodFilter: true,
+        });
         const logs = await tenantStore.getDb().all
             ? await new Promise((resolve) => {
                 tenantStore.getDb().all(
@@ -596,14 +604,26 @@ router.get('/tenants/:id', async (req, res) => {
                 );
             })
             : [];
+        const q = req.query || {};
         res.render('platform/tenants/show', {
             title: tenant.name,
             tenant: { ...tenant, settings: tenantSettings },
             usage,
             logs,
+            filters: {
+                month: period.month,
+                year: period.year,
+                label: period.label,
+                isFullYear: period.isFullYear,
+            },
             ...tenantUrlContext(tenant.subdomain),
             adminName: req.session.platformAdminName,
-            flash: req.query,
+            // Jangan teruskan month/year ke flash — bentrok dengan filter periode.
+            flash: {
+                success: q.success,
+                error: q.error,
+                nginx_warn: q.nginx_warn,
+            },
         });
     } catch (err) {
         console.error('[platform] tenant show:', err);
@@ -799,6 +819,31 @@ router.get('/master-tenant/setup', async (req, res) => {
     } catch (err) {
         console.error('[platform] master tenant setup:', err);
         res.status(500).send('Error loading setup');
+    }
+});
+
+router.post('/master-tenant/credentials', async (req, res) => {
+    try {
+        const master = await tenantStore.getMasterTenant();
+        if (!master) {
+            return res.redirect('/management/master-tenant/setup');
+        }
+        const creds = await tenantStore.updateTenantAdminCredentials(master.id, {
+            admin_username: req.body.admin_username,
+            admin_password: req.body.admin_password,
+        });
+        masterTenantService.bustOverviewCache();
+        await tenantStore.auditLog({
+            tenantId: master.id,
+            actorType: 'SuperAdmin',
+            actorId: req.session.platformAdminId,
+            action: 'master_tenant_credentials_updated',
+            details: { admin_username: creds.admin_username },
+            ip: req.ip,
+        });
+        return res.redirect('/management/master-tenant?success=credentials');
+    } catch (err) {
+        return res.redirect(`/management/master-tenant?error=${encodeURIComponent(err.message)}`);
     }
 });
 
