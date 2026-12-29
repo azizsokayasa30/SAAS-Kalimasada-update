@@ -20,7 +20,7 @@ import 'services/server_settings.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('id_ID');
-  // Flavor Android: local | production (lihat --flavor + --dart-define=APP_FLAVOR=...)
+  // Satu app: Kalimasada Mobile. API dari .env.production (HTTPS).
   const flavor = String.fromEnvironment('APP_FLAVOR', defaultValue: 'production');
   final envCandidates = <String>[
     if (flavor.isNotEmpty) '.env.$flavor',

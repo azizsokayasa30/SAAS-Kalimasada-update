@@ -486,13 +486,35 @@ function matchesCollectorPelangganAktif(c) {
 }
 
 /**
+ * Tab Isolir = masih isolir sekarang, tercatat di ledger periode yang dilihat.
+ * Keluar dari Isolir jika:
+ * - sudah bayar / aktif lagi → pindah ke Lunas
+ * - sudah Nonaktif → hanya di tab Nonaktif
+ * Ledger rekap tetap disimpan; yang berubah hanya siapa yang tampil di tab.
+ */
+function matchesCollectorIsolirTab(c, isolirIds, nonaktifIds) {
+    const id = Number(c && c.id);
+    if (!Number.isFinite(id)) return false;
+    if (collectorCustomerIsInactive(c)) return false;
+    if (nonaktifIds instanceof Set && nonaktifIds.has(id)) return false;
+    // Sudah aktif lagi (biasanya setelah lunas) → bukan Isolir.
+    if (!collectorCustomerIsIsolir(c)) return false;
+    const pay = String((c && c.payment_status) || '');
+    const life = String((c && c.lifetime_payment_status) || pay);
+    // Sudah lunas semua tagihan → pindah ke tab Lunas, jangan ditahan di Isolir.
+    if (life === 'paid' && pay !== 'unpaid' && pay !== 'overdue') return false;
+    if (isolirIds instanceof Set) return isolirIds.has(id);
+    return true;
+}
+
+/**
  * Filter daftar kolektor: pool = area + assignment kolektor (getCollectorCustomers).
  * Semua = seluruh pelanggan di pool (seperti admin /customers, dibatasi area tim).
  * unpaid = Belum bayar (punya tagihan unpaid, exclude nonaktif & baru);
  * paid = Lunas; baru = no_invoice; total = aktif + nonaktif + baru.
  *
  * opts.isolirIds / opts.nonaktifIds: Set dari ledger bulanan/tahunan (opsional).
- * Isolir = ledger bulan yang dilihat (reset 0 tiap ganti bulan; Nonaktif +2 bln), fallback status suspended bila set null.
+ * Isolir = masih isolir di ledger bulan yang dilihat (bukan yang sudah lunas/aktif atau Nonaktif).
  * Nonaktif = akumulasi tahun (ledger rolled + status inactive).
  */
 function filterCollectorCustomersForMobile(allMappedCustomers, statusFilter, q, areaFilter, opts = {}) {
@@ -516,14 +538,9 @@ function filterCollectorCustomersForMobile(allMappedCustomers, statusFilter, q, 
     const nonaktifIds = opts.nonaktifIds instanceof Set ? opts.nonaktifIds : null;
 
     if (sf === 'isolir') {
-        if (isolirIds && isolirIds.size > 0) {
-            customers = customers.filter((c) => isolirIds.has(Number(c.id)));
-        } else if (isolirIds && isolirIds.size === 0) {
-            // Tidak ada Isolir di ledger bulan yang dipilih → daftar Isolir kosong.
-            customers = [];
-        } else {
-            customers = customers.filter((c) => collectorCustomerIsIsolir(c));
-        }
+        customers = customers.filter((c) =>
+            matchesCollectorIsolirTab(c, isolirIds, nonaktifIds)
+        );
     } else if (sf === 'nonaktif' || sf === 'inactive') {
         if (nonaktifIds) {
             customers = customers.filter(
@@ -7185,8 +7202,10 @@ router.get('/collector/overview', verifyToken, requireCollector, async (req, res
         const totalPelangganAktif = aktifCount + nonaktifCount + baruCount;
         const belumBayarCount = list.filter((c) => matchesAdminBelumLunasFromPaymentStatus(c)).length;
         const lunasCount = list.filter((c) => matchesAdminLunasFromPaymentStatus(c)).length;
-        // Isolir menu utama = ledger bulan yang dipilih saja (tiap ganti bulan mulai 0).
-        const isolirCount = [...isolirIds].filter((id) => poolIdSet.has(id)).length;
+        // Isolir menu = yang masih isolir di periode ini; yang sudah lunas/aktif atau Nonaktif tidak dihitung.
+        const isolirCount = list.filter((c) =>
+            matchesCollectorIsolirTab(c, isolirIds, nonaktifIds)
+        ).length;
         const priorityCustomers = list
             .filter((c) => matchesAdminBelumLunasFromPaymentStatus(c) && !collectorCustomerIsIsolir(c))
             .slice(0, 5)

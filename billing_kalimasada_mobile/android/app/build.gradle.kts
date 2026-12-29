@@ -48,16 +48,11 @@ android {
         versionName = flutter.versionName
     }
 
-    // Flavor local pakai suffix supaya bisa dipasang bareng production di HP yang sama.
-    // Flavor production JANGAN pakai applicationIdSuffix (.prod dsb) — harus sama
-    // dengan package di lapangan: com.example.billing_kalimasada_mobile (OTA update).
+    // Satu aplikasi saja: Kalimasada Mobile.
+    // JANGAN pakai applicationIdSuffix (.prod / .local) — OTA harus menimpa
+    // package di lapangan: com.example.billing_kalimasada_mobile.
     flavorDimensions += "env"
     productFlavors {
-        create("local") {
-            dimension = "env"
-            applicationIdSuffix = ".local"
-            resValue("string", "app_name", "Kalimasada Lokal")
-        }
         create("production") {
             dimension = "env"
             // JANGAN set applicationIdSuffix di sini.
@@ -65,15 +60,20 @@ android {
         }
     }
 
-    // Guard: gagalkan build production jika ada yang mengembalikan suffix .prod
+    // Guard: gagalkan build jika package dipecah lagi (.prod / .local).
     afterEvaluate {
+        productFlavors.forEach { flavor ->
+            val suffix = flavor.applicationIdSuffix?.trim().orEmpty()
+            if (suffix.isNotEmpty()) {
+                throw GradleException(
+                    "Flavor '${flavor.name}' tidak boleh punya applicationIdSuffix ('$suffix'). " +
+                        "HP hanya boleh punya satu app: com.example.billing_kalimasada_mobile."
+                )
+            }
+        }
         val prod = productFlavors.findByName("production")
-        val suffix = prod?.applicationIdSuffix?.trim().orEmpty()
-        if (suffix.isNotEmpty()) {
-            throw GradleException(
-                "Flavor production tidak boleh punya applicationIdSuffix ('$suffix'). " +
-                    "OTA update butuh package com.example.billing_kalimasada_mobile tanpa suffix."
-            )
+        if (prod == null) {
+            throw GradleException("Flavor production wajib ada untuk Kalimasada Mobile.")
         }
     }
 

@@ -262,6 +262,11 @@ function assertProductionPackageConfig() {
         throw new Error(`File Gradle tidak ditemukan: ${GRADLE_APP_PATH}`);
     }
     const src = fs.readFileSync(GRADLE_APP_PATH, 'utf8');
+    if (/create\s*\(\s*["']local["']\s*\)/.test(src) || /applicationIdSuffix\s*=\s*["']\.local["']/.test(src)) {
+        throw new Error(
+            'Flavor/package lokal (.local) tidak boleh dipakai. HP hanya boleh punya satu app Kalimasada Mobile.'
+        );
+    }
     const prodBlock = src.match(/create\s*\(\s*["']production["']\s*\)\s*\{([\s\S]*?)\n\s*\}/);
     if (!prodBlock) {
         throw new Error(
@@ -281,20 +286,28 @@ function assertProductionPackageConfig() {
     );
 }
 
-function readApkPackageName(apkPath) {
+function readApkBadging(apkPath) {
     const { execFileSync } = require('child_process');
     const aapt = resolveAaptPath();
-    if (!aapt) return null;
+    if (!aapt) return { packageName: null, label: null };
     try {
         const out = execFileSync(aapt, ['dump', 'badging', apkPath], {
             encoding: 'utf8',
             maxBuffer: 2 * 1024 * 1024
         });
-        const m = out.match(/package:\s*name='([^']+)'/);
-        return m ? m[1] : null;
+        const pkg = out.match(/package:\s*name='([^']+)'/);
+        const label = out.match(/application-label:'([^']*)'/);
+        return {
+            packageName: pkg ? pkg[1] : null,
+            label: label ? label[1] : null
+        };
     } catch (_) {
-        return null;
+        return { packageName: null, label: null };
     }
+}
+
+function readApkPackageName(apkPath) {
+    return readApkBadging(apkPath).packageName;
 }
 
 function validateBuiltApk(apkPath) {
@@ -323,7 +336,8 @@ function validateBuiltApk(apkPath) {
     }
     appendBuildLog(`Validasi APK OK: ${sizeMb} MB, semua arsitektur (arm, arm64, x86_64).`);
 
-    const pkg = readApkPackageName(apkPath);
+    const badging = readApkBadging(apkPath);
+    const pkg = badging.packageName;
     if (pkg) {
         if (pkg !== EXPECTED_PRODUCTION_PACKAGE) {
             throw new Error(
@@ -334,6 +348,14 @@ function validateBuiltApk(apkPath) {
         appendBuildLog(`Package APK cocok: ${pkg}`);
     } else {
         appendBuildLog('Peringatan: aapt tidak tersedia — package APK tidak diverifikasi.');
+    }
+    if (badging.label && /\bprod\b/i.test(badging.label)) {
+        throw new Error(
+            `Nama APK salah: "${badging.label}". Update harus tetap Kalimasada Mobile, bukan Prod.`
+        );
+    }
+    if (badging.label) {
+        appendBuildLog(`Nama APK: ${badging.label}`);
     }
 
     try {
@@ -488,17 +510,32 @@ function readAppName() {
     if (fs.existsSync(STRINGS_XML_PATH)) {
         const xml = fs.readFileSync(STRINGS_XML_PATH, 'utf8');
         const m = xml.match(/<string\s+name="app_name">([^<]*)<\/string>/);
-        if (m) return m[1];
+        if (m) return normalizeProductionAppName(m[1]);
     }
     if (!fs.existsSync(MANIFEST_XML_PATH)) return 'Kalimasada Mobile';
     const xml = fs.readFileSync(MANIFEST_XML_PATH, 'utf8');
     const m = xml.match(/android:label="([^"]*)"/);
-    if (m && !m[1].startsWith('@')) return m[1];
+    if (m && !m[1].startsWith('@')) return normalizeProductionAppName(m[1]);
     return 'Kalimasada Mobile';
 }
 
+/** Nama launcher production harus tetap Kalimasada Mobile — jangan "Prod". */
+function normalizeProductionAppName(name) {
+    const raw = String(name || '').trim();
+    if (!raw) return 'Kalimasada Mobile';
+    const compact = raw.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    if (
+        compact === 'kalimasadaprod' ||
+        compact === 'kalimasadaproduction' ||
+        /\bprod\b/i.test(raw)
+    ) {
+        return 'Kalimasada Mobile';
+    }
+    return raw;
+}
+
 function writeAppName(name) {
-    const label = String(name || '').trim() || 'Kalimasada Mobile';
+    const label = normalizeProductionAppName(name);
     const safe = label.replace(/[<>&"]/g, '');
     if (fs.existsSync(STRINGS_XML_PATH)) {
         let xml = fs.readFileSync(STRINGS_XML_PATH, 'utf8');

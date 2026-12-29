@@ -32,30 +32,24 @@ Periksa lingkungan:
 flutter doctor -v
 ```
 
-## Dua APK debug (lokal + production)
+## Satu aplikasi: Kalimasada Mobile
 
-Ada **2 flavor**. Hanya `local` yang punya package beda (bisa dipasang bareng production):
+HP hanya memakai **satu** aplikasi:
 
-| Flavor | Nama di HP | Package | API |
-|--------|------------|---------|-----|
-| `local` | Kalimasada Lokal | `…billing_kalimasada_mobile.local` | `.env.local` → `http://127.0.0.1:4555` |
-| `production` | Kalimasada (strings.xml) | `com.example.billing_kalimasada_mobile` (**tanpa** `.prod`) | `.env.production` → `https://mobile.kalimasada-app.com` |
+| Nama di HP | Package | API |
+|------------|---------|-----|
+| Kalimasada Mobile | `com.example.billing_kalimasada_mobile` (**tanpa** `.prod` / `.local`) | `.env.production` → `https://mobile.kalimasada-app.com` |
 
-> **Penting:** production **jangan** pakai `applicationIdSuffix` (mis. `.prod`). Kalau beda package, update OTA tidak menimpa app user di lapangan.
+> **Penting:** jangan pakai `applicationIdSuffix` (`.prod`, `.local`, dll). Kalau package beda, update tidak menimpa app yang sudah terpasang dan muncul dobel di HP.
 
-Build keduanya sekaligus (PowerShell):
+Build APK debug (PowerShell):
 
 ```powershell
 cd billing_kalimasada_mobile
 .\build-debug-apks.ps1
 ```
 
-Hasil di `dist/`:
-
-- `kalimasada-local-debug.apk`
-- `kalimasada-prod-debug.apk`
-
-Untuk APK lokal di HP fisik: jalankan backend di PC lalu `adb reverse tcp:4555 tcp:4555`.
+Hasil: `dist/kalimasada-mobile-debug.apk`
 
 ## Build APK (release / production)
 
