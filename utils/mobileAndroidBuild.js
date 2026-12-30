@@ -25,8 +25,8 @@ const PRODUCTION_CERT_SHA256 = 'e2eb457739d49234a2b0bae4123deb166376e102bd6b2a8d
 const MIN_KNOWN_PRODUCTION_BUILD = 91;
 const OTA_LATEST_APK_NAME = 'kalimasada-mobile-latest.apk';
 const BUILD_STATUS_PATH = path.join(PROJECT_ROOT, 'data/mobile-android-build.json');
-/** Package production di lapangan (OTA harus menimpa app ini — jangan pakai .prod). */
-const EXPECTED_PRODUCTION_PACKAGE = 'com.example.billing_kalimasada_mobile';
+/** Package production di lapangan (OTA harus menimpa app 6.2.7 yang memakai .prod). */
+const EXPECTED_PRODUCTION_PACKAGE = 'com.example.billing_kalimasada_mobile.prod';
 const GRADLE_APP_PATH = path.join(MOBILE_DIR, 'android/app/build.gradle.kts');
 
 function getExpectedCertSha256() {
@@ -254,8 +254,8 @@ function resolveAaptPath() {
 }
 
 /**
- * Pastikan flavor production di Gradle tidak memakai applicationIdSuffix (.prod).
- * Dipanggil sebelum flutter build supaya OTA tidak pecah lagi.
+ * Pastikan flavor production memakai applicationIdSuffix .prod.
+ * Package di lapangan saat ini: com.example.billing_kalimasada_mobile.prod.
  */
 function assertProductionPackageConfig() {
     if (!fs.existsSync(GRADLE_APP_PATH)) {
@@ -275,14 +275,15 @@ function assertProductionPackageConfig() {
     }
     const block = prodBlock[1];
     const suffixMatch = block.match(/applicationIdSuffix\s*=\s*["']([^"']+)["']/);
-    if (suffixMatch) {
+    const suffix = suffixMatch ? suffixMatch[1] : '';
+    if (suffix !== '.prod') {
         throw new Error(
-            `Flavor production tidak boleh punya applicationIdSuffix ("${suffixMatch[1]}"). ` +
-                `OTA butuh package ${EXPECTED_PRODUCTION_PACKAGE} tanpa suffix. Hapus baris itu lalu build lagi.`
+            `Flavor production wajib applicationIdSuffix ".prod" (sekarang "${suffix || 'kosong'}"). ` +
+                `OTA butuh package ${EXPECTED_PRODUCTION_PACKAGE} agar update menimpa app yang terpasang.`
         );
     }
     appendBuildLog(
-        `Package production OK (tanpa suffix) → ${EXPECTED_PRODUCTION_PACKAGE}`
+        `Package production OK → ${EXPECTED_PRODUCTION_PACKAGE}`
     );
 }
 
@@ -342,7 +343,7 @@ function validateBuiltApk(apkPath) {
         if (pkg !== EXPECTED_PRODUCTION_PACKAGE) {
             throw new Error(
                 `Package APK salah: "${pkg}" (harus "${EXPECTED_PRODUCTION_PACKAGE}"). ` +
-                    `Kalau ada suffix .prod/.local, update OTA tidak menimpa app user. Perbaiki flavor production lalu build ulang.`
+                    `Update OTA hanya menimpa app dengan package yang sama. Perbaiki flavor production lalu build ulang.`
             );
         }
         appendBuildLog(`Package APK cocok: ${pkg}`);

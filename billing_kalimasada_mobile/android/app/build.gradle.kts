@@ -48,32 +48,32 @@ android {
         versionName = flutter.versionName
     }
 
-    // Satu aplikasi saja: Kalimasada Mobile.
-    // JANGAN pakai applicationIdSuffix (.prod / .local) — OTA harus menimpa
-    // package di lapangan: com.example.billing_kalimasada_mobile.
+    // Package di lapangan saat ini: com.example.billing_kalimasada_mobile.prod
+    // (APK rilis 6.2.7). OTA harus memakai package yang sama agar update menimpa app.
     flavorDimensions += "env"
     productFlavors {
         create("production") {
             dimension = "env"
-            // JANGAN set applicationIdSuffix di sini.
+            applicationIdSuffix = ".prod"
             // Nama app dari res/values/strings.xml (bisa diubah panel management)
         }
     }
 
-    // Guard: gagalkan build jika package dipecah lagi (.prod / .local).
+    // Guard: production wajib .prod; jangan hidupkan flavor .local.
     afterEvaluate {
-        productFlavors.forEach { flavor ->
-            val suffix = flavor.applicationIdSuffix?.trim().orEmpty()
-            if (suffix.isNotEmpty()) {
-                throw GradleException(
-                    "Flavor '${flavor.name}' tidak boleh punya applicationIdSuffix ('$suffix'). " +
-                        "HP hanya boleh punya satu app: com.example.billing_kalimasada_mobile."
-                )
-            }
+        if (productFlavors.findByName("local") != null) {
+            throw GradleException("Flavor local/.local tidak boleh dipakai. HP hanya boleh punya satu app Kalimasada Mobile.")
         }
         val prod = productFlavors.findByName("production")
         if (prod == null) {
             throw GradleException("Flavor production wajib ada untuk Kalimasada Mobile.")
+        }
+        val suffix = prod.applicationIdSuffix?.trim().orEmpty()
+        if (suffix != ".prod") {
+            throw GradleException(
+                "Flavor production wajib applicationIdSuffix '.prod' (sekarang '$suffix'). " +
+                    "OTA harus menimpa package com.example.billing_kalimasada_mobile.prod."
+            )
         }
     }
 

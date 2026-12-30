@@ -38,9 +38,9 @@ HP hanya memakai **satu** aplikasi:
 
 | Nama di HP | Package | API |
 |------------|---------|-----|
-| Kalimasada Mobile | `com.example.billing_kalimasada_mobile` (**tanpa** `.prod` / `.local`) | `.env.production` → `https://mobile.kalimasada-app.com` |
+| Kalimasada Mobile | `com.example.billing_kalimasada_mobile.prod` | `.env.production` → `https://mobile.kalimasada-app.com` |
 
-> **Penting:** jangan pakai `applicationIdSuffix` (`.prod`, `.local`, dll). Kalau package beda, update tidak menimpa app yang sudah terpasang dan muncul dobel di HP.
+> **Penting:** package production harus tetap `com.example.billing_kalimasada_mobile.prod`, sama dengan APK yang sudah terpasang. Kalau package beda, update tidak menimpa app yang sudah terpasang dan muncul dobel di HP. Jangan pakai suffix `.local`.
 
 Build APK debug (PowerShell):
 
