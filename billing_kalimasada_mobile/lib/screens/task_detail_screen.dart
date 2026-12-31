@@ -490,6 +490,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen>
                       ),
                       const SizedBox(height: 10),
                       _buildDetailRow(
+                        'Area',
+                        (_task['area'] ??
+                                _task['nama_area'] ??
+                                _task['customer_area'] ??
+                                '-')
+                            .toString(),
+                      ),
+                      const SizedBox(height: 10),
+                      _buildDetailRow(
                         'Alamat',
                         _task['address']?.toString() ?? '-',
                       ),

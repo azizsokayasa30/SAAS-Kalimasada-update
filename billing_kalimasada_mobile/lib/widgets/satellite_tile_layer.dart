@@ -83,7 +83,7 @@ class SatelliteFallbackTileProvider extends TileProvider {
   final bool _ownsClient;
   final Map<String, Uint8List> _cache = {};
   final Map<String, Future<Uint8List>> _pending = {};
-  static const int _maxCacheEntries = 240;
+  static const int _maxCacheEntries = 480;
 
   @override
   ImageProvider getImage(TileCoordinates coordinates, TileLayer options) {
@@ -94,6 +94,14 @@ class SatelliteFallbackTileProvider extends TileProvider {
   }
 
   Future<Uint8List> loadTileBytes(TileCoordinates coordinates) async {
+    final outputKey =
+        'out/${coordinates.z}/${coordinates.y}/${coordinates.x}';
+    final cachedOutput = _cache.remove(outputKey);
+    if (cachedOutput != null) {
+      _cache[outputKey] = cachedOutput;
+      return cachedOutput;
+    }
+
     final bytes = await _fetchTile(coordinates.z, coordinates.x, coordinates.y);
     if (!isEsriMissingImageryTile(bytes)) return bytes;
 
@@ -103,12 +111,14 @@ class SatelliteFallbackTileProvider extends TileProvider {
       final parentY = coordinates.y >> dz;
       final parentBytes = await _fetchTile(parentZ, parentX, parentY);
       if (isEsriMissingImageryTile(parentBytes)) continue;
-      return cropParentTile(
+      final cropped = await cropParentTile(
         parentBytes: parentBytes,
         childX: coordinates.x,
         childY: coordinates.y,
         zoomDelta: dz,
       );
+      _remember(outputKey, cropped);
+      return cropped;
     }
 
     return bytes;
@@ -116,8 +126,11 @@ class SatelliteFallbackTileProvider extends TileProvider {
 
   Future<Uint8List> _fetchTile(int z, int x, int y) {
     final key = '$z/$y/$x';
-    final cached = _cache[key];
-    if (cached != null) return Future<Uint8List>.value(cached);
+    final cached = _cache.remove(key);
+    if (cached != null) {
+      _cache[key] = cached;
+      return Future<Uint8List>.value(cached);
+    }
 
     return _pending.putIfAbsent(key, () async {
       try {
@@ -138,6 +151,7 @@ class SatelliteFallbackTileProvider extends TileProvider {
   }
 
   void _remember(String key, Uint8List bytes) {
+    _cache.remove(key);
     if (_cache.length >= _maxCacheEntries) {
       _cache.remove(_cache.keys.first);
     }

@@ -102,7 +102,10 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
     return Uri.tryParse('$origin$p')?.toString();
   }
 
-  Future<bool> _tryFetchManifestFromBillingServer() async {
+  /// `null` = server tidak terjangkau, lanjut GitHub.
+  /// `false` = server menjawab, belum ada rilis siap.
+  /// `true` = manifest rilis siap dibaca.
+  Future<bool?> _tryFetchManifestFromBillingServer() async {
     try {
       final uri = Uri.parse(
         '${ApiClient.apiOrigin}/api/mobile-adapter/app-update/manifest',
@@ -111,13 +114,23 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
           .get(uri, headers: const {'Accept': 'application/json'})
           .timeout(const Duration(seconds: 25));
       // 404 = server lama / proxy tidak meneruskan rute; lanjut ke GitHub tanpa error keras.
-      if (res.statusCode != 200) return false;
+      if (res.statusCode != 200) return null;
       final data = jsonDecode(res.body) as Map<String, dynamic>;
-      if (!ApiClient.jsonSuccess(data['success'])) return false;
+      if (!ApiClient.jsonSuccess(data['success'])) return null;
       final inner = data['data'];
       if (inner is! Map) return false;
       final m = Map<String, dynamic>.from(inner);
-      if (m['configured'] != true) return false;
+      if (m['configured'] != true) {
+        if (!mounted) return false;
+        setState(() {
+          _updateSource = 'server';
+          _latestVersion = _currentVersion;
+          _latestReleaseNotes = 'Belum ada pembaruan yang siap dipasang.';
+          _latestApkUrl = null;
+          _latestReleasePageUrl = null;
+        });
+        return false;
+      }
       final v = (m['version'] ?? '').toString().trim();
       final rawApk = (m['apk_url'] ?? '').toString().trim();
       if (v.isEmpty || rawApk.isEmpty) return false;
@@ -138,7 +151,7 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
       });
       return true;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
@@ -291,9 +304,10 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
     if (_checkingUpdate) return;
     if (mounted) setState(() => _checkingUpdate = true);
     try {
-      if (await _tryFetchManifestFromBillingServer()) {
+      final serverManifest = await _tryFetchManifestFromBillingServer();
+      if (serverManifest != null) {
         if (!silent && mounted) {
-          final text = _hasNewVersion
+          final text = serverManifest && _hasNewVersion
               ? 'Update tersedia: $_latestVersion (dari server billing)'
               : 'Aplikasi sudah versi terbaru ($_currentVersion)';
           ScaffoldMessenger.of(

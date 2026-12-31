@@ -457,6 +457,8 @@ function matchesAdminLunasFromPaymentStatus(c) {
  */
 function matchesCollectorPelangganBaru(c) {
     if (collectorCustomerIsInactive(c)) return false;
+    // Isolir tetap di tab Isolir, meski belum pernah punya tagihan.
+    if (collectorCustomerIsIsolir(c)) return false;
     const life = c.lifetime_payment_status || c.payment_status || '';
     return life === 'no_invoice';
 }
@@ -942,9 +944,9 @@ router.get('/app-info', verifyToken, allowFieldOps, async (req, res) => {
 });
 
 /**
- * Pembaruan aplikasi Flutter (tanpa JWT): manifest dari file atau settings.json.
- * File: public/mobile-app/manifest.json (lihat manifest.example.json).
- * Settings (opsional): mobile_app_version, mobile_app_build, mobile_app_apk_url, mobile_app_release_notes
+ * Pembaruan aplikasi Flutter (tanpa JWT).
+ * Hanya rilis yang build-nya sudah sukses dan APK-nya ada yang boleh diiklankan.
+ * Saat build berjalan atau gagal, aplikasi tetap melihat versi sukses terakhir.
  */
 router.get('/app-update/manifest', (req, res) => {
     const empty = () =>
@@ -960,56 +962,30 @@ router.get('/app-update/manifest', (req, res) => {
             }
         });
 
-    function normalizeManifest(parsed) {
-        if (!parsed || typeof parsed !== 'object') return null;
-        const version = parsed.version != null ? String(parsed.version).trim() : '';
-        const bnRaw = parsed.build_number != null ? parseInt(String(parsed.build_number), 10) : NaN;
-        const build_number = Number.isFinite(bnRaw) && bnRaw >= 0 ? bnRaw : null;
-        const apk_url = parsed.apk_url != null ? String(parsed.apk_url).trim() : '';
-        const release_notes = parsed.release_notes != null ? String(parsed.release_notes).trim() : '';
-        const forceRaw = parsed.force_update;
-        const force_update =
-            forceRaw === true ||
-            forceRaw === 1 ||
-            forceRaw === '1' ||
-            String(forceRaw).toLowerCase() === 'true';
-        if (!version || !apk_url) return null;
-        return {
-            configured: true,
-            version,
-            build_number,
-            apk_url,
-            release_notes: release_notes || 'Pembaruan aplikasi mobile.',
-            force_update
-        };
-    }
-
-    let parsed = null;
-    const manifestPath = path.join(__dirname, '../../public/mobile-app/manifest.json');
+    let published = null;
     try {
-        if (fs.existsSync(manifestPath)) {
-            parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        }
+        const mobileAndroidBuild = require('../../utils/mobileAndroidBuild');
+        published = mobileAndroidBuild.readClientUpdateManifest();
     } catch (e) {
-        logger.warn('[mobile-adapter] app-update manifest.json:', e.message);
+        logger.warn('[mobile-adapter] app-update manifest:', e.message);
     }
 
-    let data = normalizeManifest(parsed);
-    if (!data) {
-        const fromSettings = {
-            version: String(getSetting('mobile_app_version', '') || '').trim(),
-            build_number: getSetting('mobile_app_build', ''),
-            apk_url: String(getSetting('mobile_app_apk_url', '') || '').trim(),
-            release_notes: String(getSetting('mobile_app_release_notes', '') || '').trim()
-        };
-        data = normalizeManifest(fromSettings);
-    }
-
-    if (!data) {
+    if (!published || !published.version || !published.apk_url) {
         return empty();
     }
 
-    res.json({ success: true, source: 'server', data });
+    res.json({
+        success: true,
+        source: 'server',
+        data: {
+            configured: true,
+            version: published.version,
+            build_number: published.build_number,
+            apk_url: published.apk_url,
+            release_notes: published.release_notes || 'Pembaruan aplikasi mobile.',
+            force_update: !!published.force_update
+        }
+    });
 });
 
 function isAdminLike(role) {
@@ -4432,6 +4408,11 @@ router.get('/tasks', verifyToken, requireTechnician, (req, res) => {
     const installSql = `
         SELECT ij.*, p.name AS package_name,
             (SELECT t.name FROM technicians t WHERE t.id = ij.assigned_technician_id) AS technician_name,
+            (SELECT COALESCE(NULLIF(TRIM(c.area), ''), ar.nama_area, '')
+             FROM customers c
+             LEFT JOIN areas ar ON ar.id = c.area_id
+             WHERE c.id = ij.customer_id AND c.tenant_id = ij.tenant_id
+             LIMIT 1) AS customer_area,
             COALESCE(
                 (SELECT COALESCE(NULLIF(TRIM(pppoe_username), ''), NULLIF(TRIM(username), ''))
                  FROM customers WHERE id = ij.customer_id AND NULLIF(ij.customer_id, 0) IS NOT NULL
@@ -4492,7 +4473,20 @@ router.get('/tasks', verifyToken, requireTechnician, (req, res) => {
         }
         db.all(
             `SELECT trouble_reports.*,
-                    (SELECT t.name FROM technicians t WHERE t.id = trouble_reports.assigned_technician_id) AS technician_name
+                    (SELECT t.name FROM technicians t WHERE t.id = trouble_reports.assigned_technician_id) AS technician_name,
+                    (SELECT COALESCE(NULLIF(TRIM(c.area), ''), ar.nama_area, '')
+                     FROM customers c
+                     LEFT JOIN areas ar ON ar.id = c.area_id
+                     WHERE c.tenant_id = trouble_reports.tenant_id
+                       AND (
+                         (trouble_reports.customer_id IS NOT NULL AND trouble_reports.customer_id != 0 AND c.id = trouble_reports.customer_id)
+                         OR LOWER(TRIM(c.name)) = LOWER(TRIM(trouble_reports.name))
+                       )
+                     ORDER BY CASE
+                       WHEN trouble_reports.customer_id IS NOT NULL AND c.id = trouble_reports.customer_id THEN 0
+                       ELSE 1
+                     END, c.id DESC
+                     LIMIT 1) AS customer_area
              FROM trouble_reports
              WHERE ${troubleWhere}
              ORDER BY updated_at DESC, created_at DESC
@@ -4533,6 +4527,7 @@ router.get('/tasks', verifyToken, requireTechnician, (req, res) => {
                         customer: row.customer_name,
                         address: row.customer_address,
                         phone: row.customer_phone,
+                        area: row.customer_area || '',
                         customer_id: (() => {
                             const c = row.customer_id != null ? parseInt(row.customer_id, 10) : NaN;
                             return Number.isFinite(c) && c > 0 ? c : null;
@@ -4570,6 +4565,7 @@ router.get('/tasks', verifyToken, requireTechnician, (req, res) => {
                         customer: row.name,
                         address: row.location || '',
                         phone: row.phone,
+                        area: row.customer_area || '',
                         customer_id: (() => {
                             const c = row.customer_id != null ? parseInt(row.customer_id, 10) : NaN;
                             return Number.isFinite(c) && c > 0 ? c : null;
@@ -7304,15 +7300,27 @@ router.get('/collector/customers', verifyToken, requireCollector, async (req, re
     try {
         const customersTenantId = resolveReqTenantId(req);
         const isolirLedger = require('../../config/collectorIsolirLedger');
-        let allMappedCustomers = await billingManager.getCollectorCustomers(collectorId, month, year);
-        if (customersTenantId != null) {
+        if (
+            customersTenantId != null &&
+            !isolirLedger.isPrepareForCollectorViewFresh(customersTenantId)
+        ) {
+            const seedCustomers = await billingManager.getCollectorCustomers(
+                collectorId,
+                month,
+                year,
+                { skipRadius: true }
+            );
             await isolirLedger.prepareForCollectorView(
                 billingManager,
                 customersTenantId,
-                (allMappedCustomers || []).map((c) => c.id)
+                (seedCustomers || []).map((c) => c.id)
             );
-            allMappedCustomers = await billingManager.getCollectorCustomers(collectorId, month, year);
         }
+        const allMappedCustomers = await billingManager.getCollectorCustomers(
+            collectorId,
+            month,
+            year
+        );
         const isolirIds =
             customersTenantId != null
                 ? await isolirLedger.getIsolirCustomerIdSet(

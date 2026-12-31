@@ -18,6 +18,7 @@ import '../store/collector_notification_provider.dart';
 import '../screens/collector/collector_notifications_screen.dart';
 import '../screens/customer_list_screen.dart';
 import '../screens/collector/collector_customers_screen.dart';
+import '../screens/collector/collector_customer_map_screen.dart';
 import '../utils/collector_debug_log.dart';
 
 import '../screens/technician_profile_screen.dart';
@@ -211,10 +212,10 @@ class _TechnicianTabsState extends State<_TechnicianTabs> {
       child: Scaffold(
         body: screens[_currentIndex],
         bottomNavigationBar: Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFFF9F8FC).withValues(alpha: 0.9),
-            border: const Border(top: BorderSide(color: Color(0x4DC8C4D3))),
-            boxShadow: const [
+          decoration: const BoxDecoration(
+            color: Color(0xFFF9F8FC),
+            border: Border(top: BorderSide(color: Color(0x4DC8C4D3))),
+            boxShadow: [
               BoxShadow(
                 color: Color(0x0D000000),
                 offset: Offset(0, -10),
@@ -222,13 +223,11 @@ class _TechnicianTabsState extends State<_TechnicianTabs> {
                 spreadRadius: -5,
               ),
             ],
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
           ),
           child: SafeArea(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   _buildNavItem(0, Icons.home, 'Dashboard'),
                   _buildNavItem(1, Icons.group, 'Pelanggan'),
@@ -249,56 +248,66 @@ class _TechnicianTabsState extends State<_TechnicianTabs> {
     final activeColor = const Color(0xFF2563EB);
     final inactiveColor = const Color(0xFF64748B);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => _navigateToTab(index),
-      child: Stack(
-        clipBehavior: Clip.none,
-        alignment: Alignment.topCenter,
-        children: [
-          if (isSelected)
-            Positioned(
-              top: -8,
-              child: Container(
-                width: 32,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: activeColor,
-                  borderRadius: const BorderRadius.vertical(
-                    bottom: Radius.circular(4),
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _navigateToTab(index),
+        child: SizedBox(
+          width: double.infinity,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.topCenter,
+            children: [
+              if (isSelected)
+                Positioned(
+                  top: -8,
+                  child: Container(
+                    width: 32,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: activeColor,
+                      borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(4),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 48,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? const Color(0xFFDBEAFE).withValues(alpha: 0.7)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Icon(
-                  icon,
-                  color: isSelected ? activeColor : inactiveColor,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                  color: isSelected ? activeColor : inactiveColor,
-                ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 48,
+                    height: 32,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? const Color(0xFFDBEAFE).withValues(alpha: 0.7)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Icon(
+                      icon,
+                      size: 22,
+                      color: isSelected ? activeColor : inactiveColor,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                      color: isSelected ? activeColor : inactiveColor,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -315,6 +324,7 @@ class _CollectorTabsState extends State<_CollectorTabs> {
   int _currentIndex = 0;
   int _customersSyncStamp = 0;
   String _customersInitialStatus = '';
+  bool _mapTabReady = false;
   CollectorNotificationProvider? _collectorNotif;
 
   Future<void> _syncAll() async {
@@ -322,9 +332,8 @@ class _CollectorTabsState extends State<_CollectorTabs> {
     final now = DateTime.now();
     final month = col.overviewMonth ?? now.month;
     final year = col.overviewYear ?? now.year;
-    // Dashboard dulu agar tidak berebut server dengan request yang lebih berat.
-    await col.fetchOverview(month: month, year: year);
     await Future.wait([
+      col.fetchOverview(month: month, year: year),
       col.fetchSettlement(month: month, year: year),
       col.fetchMe(),
       col.fetchCustomers(
@@ -333,6 +342,7 @@ class _CollectorTabsState extends State<_CollectorTabs> {
         area: col.lastCustomersFetchArea,
         month: month,
         year: year,
+        force: true,
       ),
     ]);
   }
@@ -351,13 +361,24 @@ class _CollectorTabsState extends State<_CollectorTabs> {
       final col = context.read<CollectorProvider>();
       final user = context.read<AuthProvider>().user;
       final now = DateTime.now();
-      col.restoreOverviewFromDisk(
-        owner:
-            '${ApiClient.apiTenant ?? ''}|${user?['id'] ?? user?['username'] ?? ''}',
-        month: col.overviewMonth ?? now.month,
-        year: col.overviewYear ?? now.year,
-      );
-      _syncAll();
+      final owner =
+          '${ApiClient.apiTenant ?? ''}|${user?['id'] ?? user?['username'] ?? ''}';
+      final month = col.overviewMonth ?? now.month;
+      final year = col.overviewYear ?? now.year;
+      () async {
+        await col.restoreOverviewFromDisk(
+          owner: owner,
+          month: month,
+          year: year,
+        );
+        await col.restoreCustomersFromDisk(
+          owner: owner,
+          month: month,
+          year: year,
+        );
+        if (!mounted) return;
+        await _syncAll();
+      }();
       final n =
           _collectorNotif ?? context.read<CollectorNotificationProvider>();
       n.ensurePolling();
@@ -384,7 +405,10 @@ class _CollectorTabsState extends State<_CollectorTabs> {
   }
 
   void _onNavTap(int i) {
-    setState(() => _currentIndex = i);
+    setState(() {
+      _currentIndex = i;
+      if (i == 2) _mapTabReady = true;
+    });
     final col = context.read<CollectorProvider>();
     final now = DateTime.now();
     final month = col.overviewMonth ?? now.month;
@@ -400,14 +424,20 @@ class _CollectorTabsState extends State<_CollectorTabs> {
         year: year,
       );
     }
-    if (i == 2) col.fetchSettlement(month: month, year: year);
-    if (i == 3) col.fetchMe();
+    if (i == 3) col.fetchSettlement(month: month, year: year);
+    if (i == 4) col.fetchMe();
   }
 
   @override
   Widget build(BuildContext context) {
     const bg = FieldCollectorColors.dashboardCanvas;
-    final titles = ['Field Collector', 'Pelanggan', 'Setoran', 'Profil'];
+    final titles = [
+      'Field Collector',
+      'Pelanggan',
+      'Peta',
+      'Setoran',
+      'Profil',
+    ];
     final notif = context.watch<CollectorNotificationProvider>();
     final unread = notif.unreadCount;
 
@@ -420,6 +450,9 @@ class _CollectorTabsState extends State<_CollectorTabs> {
           initialStatus: _customersInitialStatus,
           syncStamp: _customersSyncStamp,
         ),
+        _mapTabReady
+            ? const CollectorCustomerMapScreen(embedded: true)
+            : const SizedBox.shrink(),
         const CollectorSettlementTab(),
         const CollectorProfileTab(),
       ],
@@ -440,7 +473,7 @@ class _CollectorTabsState extends State<_CollectorTabs> {
         child: Scaffold(
           backgroundColor: bg,
           // Tab Pelanggan = layar penuh seperti teknisi (CustomerListScreen punya AppBar sendiri).
-          appBar: _currentIndex == 1
+          appBar: _currentIndex == 1 || _currentIndex == 2
               ? null
               : AppBar(
                   backgroundColor: Colors.white,
@@ -457,7 +490,7 @@ class _CollectorTabsState extends State<_CollectorTabs> {
                   leading: IconButton(
                     icon: const Icon(Icons.menu),
                     onPressed: () {
-                      setState(() => _currentIndex = 3);
+                      setState(() => _currentIndex = 4);
                       context.read<CollectorProvider>().fetchMe();
                     },
                   ),
@@ -534,10 +567,15 @@ class _CollectorTabsState extends State<_CollectorTabs> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    _collectorNavItem(0, Icons.dashboard, 'Dashboard'),
-                    _collectorNavItem(1, Icons.group, 'Pelanggan'),
-                    _collectorNavItem(2, Icons.payments, 'Setoran'),
-                    _collectorNavItem(3, Icons.account_circle, 'Profil'),
+                    _collectorNavItem(0, Icons.dashboard_rounded, 'Dashboard'),
+                    _collectorNavItem(1, Icons.groups_rounded, 'Pelanggan'),
+                    _collectorNavItem(2, Icons.map_rounded, 'Peta'),
+                    _collectorNavItem(
+                      3,
+                      Icons.account_balance_wallet_rounded,
+                      'Setoran',
+                    ),
+                    _collectorNavItem(4, Icons.person_rounded, 'Profil'),
                   ],
                 ),
               ),
@@ -548,8 +586,11 @@ class _CollectorTabsState extends State<_CollectorTabs> {
     );
   }
 
+  static final NumberFormat _collectorStripRupiahFmt =
+      NumberFormat.decimalPattern('id_ID');
+
   String _collectorStripRupiah(int n) {
-    return 'Rp ${NumberFormat.decimalPattern('id_ID').format(n)}';
+    return 'Rp ${_collectorStripRupiahFmt.format(n)}';
   }
 
   Widget _collectorCustomersStatsBar() {
@@ -568,94 +609,89 @@ class _CollectorTabsState extends State<_CollectorTabs> {
           }
         }
         final hasArea = col.lastCustomersFetchArea.isNotEmpty;
-        return Material(
-          color: Colors.transparent,
-          elevation: 0,
-          child: Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFFB8DAFF), Color(0xFFA8E6CF)],
+        return Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x14001F3F),
+                blurRadius: 14,
+                offset: Offset(0, 4),
               ),
-              border: Border(top: BorderSide(color: Color(0x4D1565C0))),
-              boxShadow: [
-                BoxShadow(
-                  color: Color(0x14000000),
-                  blurRadius: 8,
-                  offset: Offset(0, -2),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-              ],
-            ),
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '$count pelanggan',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 15,
-                          color: Color(0xFF0D2847),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Total paket ${_collectorStripRupiah(total)}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                          color: Color(0xFF1B3A52),
-                        ),
-                      ),
-                    ],
-                  ),
+                child: const Icon(
+                  Icons.groups_rounded,
+                  color: Color(0xFF001F3F),
                 ),
-                if (hasArea)
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 160),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '$count pelanggan',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                        height: 1.2,
+                        color: Color(0xFF001F3F),
                       ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE3F2FD),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0xFF90CAF9)),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Total paket ${_collectorStripRupiah(total)}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w500,
+                        fontSize: 13,
+                        height: 1.25,
+                        color: Color(0xFF43474E),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.filter_alt,
-                            size: 14,
-                            color: Color(0xFF1565C0),
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              col.lastCustomersFetchArea,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF0D47A1),
-                              ),
-                            ),
-                          ),
-                        ],
+                    ),
+                  ],
+                ),
+              ),
+              if (hasArea)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 140),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      col.lastCustomersFetchArea,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        height: 1.15,
+                        letterSpacing: 0.1,
+                        color: Color(0xFF001F3F),
                       ),
                     ),
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
         );
       },
@@ -665,30 +701,38 @@ class _CollectorTabsState extends State<_CollectorTabs> {
   Widget _collectorNavItem(int index, IconData icon, String label) {
     final sel = _currentIndex == index;
     const active = Color(0xFF001F3F);
-    const inactive = Color(0xFF94A3B8);
+    const inactive = Color(0xFF6B7C8D);
     return InkWell(
       onTap: () => _onNavTap(index),
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(14),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              width: 40,
+              height: 28,
+              alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: sel ? const Color(0xFFF1F5F9) : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
+                color: sel ? const Color(0xFFE8EEF6) : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(icon, color: sel ? active : inactive, size: 24),
+              child: Icon(
+                icon,
+                color: sel ? active : inactive,
+                size: 21,
+              ),
             ),
             const SizedBox(height: 2),
             Text(
               label,
               style: TextStyle(
                 fontSize: 10,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.4,
+                fontWeight: sel ? FontWeight.w700 : FontWeight.w600,
+                letterSpacing: 0.1,
                 color: sel ? active : inactive,
               ),
             ),

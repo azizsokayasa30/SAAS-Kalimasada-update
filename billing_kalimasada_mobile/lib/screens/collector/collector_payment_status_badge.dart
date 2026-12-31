@@ -28,9 +28,10 @@ class CollectorPaymentStatusBadgeStyle {
         label,
         style: TextStyle(
           fontSize: fontSize,
-          fontWeight: FontWeight.w800,
+          fontWeight: FontWeight.w700,
+          height: 1.1,
           color: foreground,
-          letterSpacing: 0.2,
+          letterSpacing: 0.1,
         ),
       ),
     );
@@ -48,9 +49,9 @@ CollectorPaymentStatusBadgeStyle collectorPaymentBadgeFor({
   if (isInactiveAccount) {
     return CollectorPaymentStatusBadgeStyle(
       label: 'Nonaktif',
-      background: const Color(0xFFE8E8E8),
-      foreground: const Color(0xFF5F5F5F),
-      border: const Color(0xFF9E9E9E).withValues(alpha: 0.45),
+      background: FieldCollectorColors.statNonaktifBg,
+      foreground: FieldCollectorColors.statNonaktifIcon,
+      border: FieldCollectorColors.statNonaktifIcon.withValues(alpha: 0.35),
     );
   }
   final ps = paymentStatus.toLowerCase();
@@ -58,9 +59,9 @@ CollectorPaymentStatusBadgeStyle collectorPaymentBadgeFor({
   if (isIsolirAccount) {
     return CollectorPaymentStatusBadgeStyle(
       label: 'Isolir',
-      background: FieldCollectorColors.errorContainer,
-      foreground: FieldCollectorColors.onErrorContainer,
-      border: FieldCollectorColors.onErrorContainer.withValues(alpha: 0.38),
+      background: FieldCollectorColors.statIsolirBg,
+      foreground: FieldCollectorColors.statIsolirIcon,
+      border: FieldCollectorColors.statIsolirIcon.withValues(alpha: 0.35),
     );
   }
   if (ps == 'paid') {
@@ -75,9 +76,9 @@ CollectorPaymentStatusBadgeStyle collectorPaymentBadgeFor({
   if (life == 'no_invoice') {
     return CollectorPaymentStatusBadgeStyle(
       label: 'Baru',
-      background: FieldCollectorColors.statTotalBg,
-      foreground: FieldCollectorColors.statTotalIcon,
-      border: FieldCollectorColors.statTotalIcon.withValues(alpha: 0.35),
+      background: FieldCollectorColors.statBaruBg,
+      foreground: FieldCollectorColors.statBaruIcon,
+      border: FieldCollectorColors.statBaruIcon.withValues(alpha: 0.35),
     );
   }
   if (ps == 'unpaid' || ps == 'overdue') {

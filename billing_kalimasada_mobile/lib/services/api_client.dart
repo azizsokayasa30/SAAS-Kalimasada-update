@@ -1,9 +1,17 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 import 'api_origin_cache.dart';
+
+Map<String, dynamic> _decodeJsonObjectMap(String raw) {
+  final decoded = jsonDecode(raw);
+  if (decoded is Map<String, dynamic>) return decoded;
+  if (decoded is Map) return Map<String, dynamic>.from(decoded);
+  throw FormatException('JSON harus object, dapat ${decoded.runtimeType}');
+}
 
 class ApiClient {
   /// Batas waktu request agar UI tidak menggantung jika server tidak terjangkau dari HP.
@@ -210,12 +218,47 @@ class ApiClient {
       );
     }
     try {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) return decoded;
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      return _decodeJsonObjectMap(raw);
+    } on FormatException catch (e) {
+      final head = raw.length > 160 ? '${raw.substring(0, 160)}…' : raw;
       throw FormatException(
-        '${debugLabel ?? 'API'}: JSON harus object, dapat ${decoded.runtimeType}',
+        '${debugLabel ?? 'API'}: ${e.message} — cuplikan: $head',
       );
+    }
+  }
+
+  /// Decode JSON besar di isolate agar daftar pelanggan tidak menahan UI.
+  static Future<Map<String, dynamic>> decodeJsonObjectAsync(
+    http.Response response, {
+    String? debugLabel,
+  }) async {
+    final bytes = response.bodyBytes;
+    if (bytes.isEmpty) {
+      throw FormatException(
+        '${debugLabel ?? 'API'}: body kosong (HTTP ${response.statusCode})',
+      );
+    }
+    if (bytes.length < 24000) {
+      return decodeJsonObject(response, debugLabel: debugLabel);
+    }
+    var raw = utf8.decode(bytes).trimLeft();
+    if (raw.startsWith('\ufeff')) {
+      raw = raw.substring(1);
+    }
+    if (raw.isEmpty) {
+      throw FormatException(
+        '${debugLabel ?? 'API'}: body hanya BOM/spasi (HTTP ${response.statusCode})',
+      );
+    }
+    final first = raw.codeUnitAt(0);
+    if (first != 0x7B && first != 0x5B) {
+      final head = raw.length > 200 ? '${raw.substring(0, 200)}…' : raw;
+      throw FormatException(
+        '${debugLabel ?? 'API'}: bukan JSON (HTTP ${response.statusCode}), awal: $head',
+      );
+    }
+    try {
+      return await compute(_decodeJsonObjectMap, raw);
     } on FormatException catch (e) {
       final head = raw.length > 160 ? '${raw.substring(0, 160)}…' : raw;
       throw FormatException(

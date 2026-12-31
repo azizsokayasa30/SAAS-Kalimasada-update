@@ -29,6 +29,7 @@ class TaskProvider extends ChangeNotifier {
   List<dynamic> _historyTasks = [];
   int? _tasksMonth;
   int? _tasksYear;
+  final Map<String, String> _areaCache = {};
 
   bool _weekPerfLoading = false;
   String? _weekPerfError;
@@ -61,6 +62,7 @@ class TaskProvider extends ChangeNotifier {
     _historyTasks = [];
     _tasksMonth = null;
     _tasksYear = null;
+    _areaCache.clear();
     _weekPerfLoading = false;
     _weekPerfError = null;
     _weekPerfDays = [];
@@ -105,6 +107,7 @@ class TaskProvider extends ChangeNotifier {
         if (ApiClient.jsonSuccess(data['success'])) {
           final raw = data['data'];
           _tasks = raw is List ? raw : <dynamic>[];
+          await _attachTaskAreas(_tasks);
         } else {
           _error = data['message']?.toString();
         }
@@ -146,6 +149,7 @@ class TaskProvider extends ChangeNotifier {
         if (ApiClient.jsonSuccess(data['success'])) {
           final raw = data['data'];
           _historyTasks = raw is List ? raw : <dynamic>[];
+          await _attachTaskAreas(_historyTasks);
         }
       }
     } catch (_) {
@@ -155,6 +159,104 @@ class TaskProvider extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  /// Lengkapi area pelanggan pada kartu tugas. API produksi belum selalu mengirim area,
+  /// jadi dicari dari data pelanggan bila tiket hanya punya nama atau nomor.
+  Future<void> _attachTaskAreas(List<dynamic> tasks) async {
+    final jobs = <Future<void>>[];
+    for (final raw in tasks) {
+      if (raw is! Map) continue;
+      final task = raw;
+      final existing = _taskAreaOf(task);
+      if (existing.isNotEmpty) {
+        task['area'] = existing;
+        continue;
+      }
+      jobs.add(() async {
+        final area = await _lookupTaskArea(task);
+        if (area.isNotEmpty) task['area'] = area;
+      }());
+    }
+    if (jobs.isNotEmpty) await Future.wait(jobs);
+  }
+
+  String _taskAreaOf(Map task) {
+    for (final key in ['area', 'nama_area', 'customer_area']) {
+      final value = task[key]?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    return '';
+  }
+
+  Future<String> _lookupTaskArea(Map task) async {
+    final name = task['customer']?.toString().trim() ?? '';
+    final phone = task['phone']?.toString().trim() ?? '';
+    final customerId = task['customer_id']?.toString().trim() ?? '';
+    final cacheKey = '$customerId|${name.toLowerCase()}|${_digits(phone)}';
+    final cached = _areaCache[cacheKey];
+    if (cached != null) return cached;
+
+    final query = name.isNotEmpty ? name : phone;
+    if (query.isEmpty) {
+      _areaCache[cacheKey] = '';
+      return '';
+    }
+    try {
+      final response = await ApiClient.get(
+        '/api/mobile-adapter/customers/search?q=${Uri.encodeQueryComponent(query)}',
+      );
+      if (response.statusCode != 200) {
+        _areaCache[cacheKey] = '';
+        return '';
+      }
+      final body = ApiClient.decodeJsonObject(
+        response,
+        debugLabel: 'tasks/customer-area',
+      );
+      final rows = body['data'];
+      if (rows is! List || rows.isEmpty) {
+        _areaCache[cacheKey] = '';
+        return '';
+      }
+
+      Map? best;
+      final phoneDigits = _digits(phone);
+      for (final row in rows) {
+        if (row is! Map) continue;
+        final rowId = row['id']?.toString().trim() ?? '';
+        final rowName = row['name']?.toString().trim().toLowerCase() ?? '';
+        final rowPhone = _digits(row['phone']?.toString() ?? '');
+        if (customerId.isNotEmpty &&
+            customerId != '0' &&
+            (rowId == customerId ||
+                row['customer_id']?.toString().trim() == customerId)) {
+          best = row;
+          break;
+        }
+        final nameMatch = name.isNotEmpty && rowName == name.toLowerCase();
+        final phoneMatch =
+            phoneDigits.length >= 10 && rowPhone == phoneDigits;
+        if (nameMatch && phoneMatch) {
+          best = row;
+          break;
+        }
+        if (nameMatch) best ??= row;
+      }
+      if (best == null && rows.length == 1 && rows.first is Map) {
+        best = rows.first as Map;
+      }
+      final area = (best?['area'] ?? best?['nama_area'] ?? '')
+          .toString()
+          .trim();
+      _areaCache[cacheKey] = area;
+      return area;
+    } catch (_) {
+      _areaCache[cacheKey] = '';
+      return '';
+    }
+  }
+
+  String _digits(String value) => value.replaceAll(RegExp(r'\D'), '');
 
   /// Data minggu Sen–Min (Asia/Jakarta) untuk kartu Performa: tugas selesai + skor absensi.
   Future<void> fetchWeekPerformance({bool refresh = false}) async {

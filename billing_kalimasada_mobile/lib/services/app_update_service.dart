@@ -129,7 +129,8 @@ class AppUpdateService {
     );
   }
 
-  static Future<AppUpdateInfo?> _tryManifestFromBillingServer() async {
+  static Future<({bool reached, AppUpdateInfo? update})>
+  _tryManifestFromBillingServer() async {
     try {
       final uri = Uri.parse(
         '${ApiClient.apiOrigin}/api/mobile-adapter/app-update/manifest',
@@ -140,14 +141,19 @@ class AppUpdateService {
             headers: {'Accept': 'application/json', ...ApiClient.tenantHeaders},
           )
           .timeout(const Duration(seconds: 25));
-      if (res.statusCode != 200) return null;
+      if (res.statusCode != 200) return (reached: false, update: null);
       final data = jsonDecode(res.body) as Map<String, dynamic>;
-      if (!ApiClient.jsonSuccess(data['success'])) return null;
+      if (!ApiClient.jsonSuccess(data['success'])) {
+        return (reached: false, update: null);
+      }
       final inner = data['data'];
-      if (inner is! Map) return null;
-      return _fromManifestMap(Map<String, dynamic>.from(inner));
+      if (inner is! Map) return (reached: true, update: null);
+      return (
+        reached: true,
+        update: _fromManifestMap(Map<String, dynamic>.from(inner)),
+      );
     } catch (_) {
-      return null;
+      return (reached: false, update: null);
     }
   }
 
@@ -222,7 +228,9 @@ class AppUpdateService {
     if (kIsWeb) return null;
 
     final server = await _tryManifestFromBillingServer();
-    if (server != null) return server;
+    // Server billing adalah sumber update. Kalau server sudah menjawab,
+    // jangan ambil GitHub — termasuk saat build belum selesai atau gagal.
+    if (server.reached) return server.update;
 
     final gh = await _fetchFirstGithubReleaseWithFallback();
     if (gh == null) return null;
@@ -279,8 +287,34 @@ class AppUpdateService {
       client.close();
     }
 
+    await _assertDownloadedApk(file);
     onProgress?.call(1.0);
     await _launchApkInstaller(file.path);
+  }
+
+  static Future<void> _assertDownloadedApk(File file) async {
+    if (!await file.exists()) {
+      throw Exception('File update tidak ditemukan setelah diunduh.');
+    }
+    final length = await file.length();
+    if (length < 1024 * 1024) {
+      throw Exception('File update tidak lengkap. Coba unduh lagi.');
+    }
+    final raf = await file.open();
+    try {
+      final header = await raf.read(4);
+      final isZip =
+          header.length == 4 &&
+          header[0] == 0x50 &&
+          header[1] == 0x4b &&
+          header[2] == 0x03 &&
+          header[3] == 0x04;
+      if (!isZip) {
+        throw Exception('File update rusak atau bukan APK. Coba unduh lagi.');
+      }
+    } finally {
+      await raf.close();
+    }
   }
 
   /// Intent instal sistem via FileProvider (OpenFilex sering gagal di Android 7+).

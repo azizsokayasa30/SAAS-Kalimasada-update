@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
-    show ChangeNotifier, debugPrint, kDebugMode;
+    show ChangeNotifier, compute, debugPrint, kDebugMode;
 import 'package:path_provider/path_provider.dart';
 import '../services/api_client.dart';
 
@@ -42,8 +42,13 @@ class CollectorProvider extends ChangeNotifier {
 
   /// Hanya respons dari request terakhir yang boleh mengganti daftar pelanggan.
   int _customersRequestId = 0;
-  String? _customersLatestQuery;
   final Map<String, List<dynamic>> _customersCache = {};
+  List<dynamic>? _customerPool;
+  String? _customerPoolKey;
+  final Map<String, List<dynamic>> _ledgerFilterCache = {};
+  String _pendingCustomersStatus = '';
+  String _pendingCustomersQ = '';
+  String _pendingCustomersArea = '';
 
   final Map<String, Map<String, dynamic>> _overviewCache = {};
 
@@ -115,12 +120,18 @@ class CollectorProvider extends ChangeNotifier {
     _overviewFetchedKey = null;
     _collectorAreasLoaded = false;
     _customersRequestId++;
-    _customersLatestQuery = null;
     _customersCache.clear();
+    _customerPool = null;
+    _customerPoolKey = null;
+    _ledgerFilterCache.clear();
+    _pendingCustomersStatus = '';
+    _pendingCustomersQ = '';
+    _pendingCustomersArea = '';
     _overviewCache.clear();
     _inflight.clear();
     _diskCacheOwner = null;
     unawaited(_deleteDiskOverview());
+    unawaited(_deleteDiskCustomers());
     notifyListeners();
   }
 
@@ -129,9 +140,21 @@ class CollectorProvider extends ChangeNotifier {
     return File('${dir.path}/collector_overview_cache.json');
   }
 
+  Future<File> _diskCustomersFile() async {
+    final dir = await getApplicationSupportDirectory();
+    return File('${dir.path}/collector_customers_cache.json');
+  }
+
   Future<void> _deleteDiskOverview() async {
     try {
       final f = await _diskOverviewFile();
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
+  Future<void> _deleteDiskCustomers() async {
+    try {
+      final f = await _diskCustomersFile();
       if (await f.exists()) await f.delete();
     } catch (_) {}
   }
@@ -176,6 +199,51 @@ class CollectorProvider extends ChangeNotifier {
       _overviewCache['$month/$year'] = _overview!;
       _overviewMonth ??= month;
       _overviewYear ??= year;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _saveDiskCustomers(String period, List<dynamic> rows) async {
+    final owner = _diskCacheOwner;
+    if (owner == null) return;
+    try {
+      final encoded = await compute(_encodeCustomersCache, <String, dynamic>{
+        'owner': owner,
+        'period': period,
+        'data': rows,
+      });
+      final f = await _diskCustomersFile();
+      await f.writeAsString(encoded);
+    } catch (_) {}
+  }
+
+  /// Tampilkan daftar pelanggan terakhir dari disk selagi request ke server berjalan.
+  Future<void> restoreCustomersFromDisk({
+    required String owner,
+    required int month,
+    required int year,
+  }) async {
+    _diskCacheOwner = owner;
+    if (_customerPool != null) return;
+    try {
+      final f = await _diskCustomersFile();
+      if (!await f.exists()) return;
+      final raw = await f.readAsString();
+      if (raw.isEmpty) return;
+      final decoded = raw.length > 24000
+          ? await compute(_decodeCustomersCache, raw)
+          : _decodeCustomersCache(raw);
+      final period = _periodQueryParts(month: month, year: year).join('&');
+      if (decoded['owner'] != owner || decoded['period'] != period) return;
+      final data = decoded['data'];
+      if (data is! List || data.isEmpty) return;
+      if (_customerPool != null) return;
+      _customerPool = _normalizeCustomerRows(data);
+      _customerPoolKey = period;
+      _overviewMonth ??= month;
+      _overviewYear ??= year;
+      _applyCustomerPoolFilter(notify: false);
+      _customersLoading = false;
       notifyListeners();
     } catch (_) {}
   }
@@ -312,75 +380,111 @@ class CollectorProvider extends ChangeNotifier {
     String area = '',
     int? month,
     int? year,
+    bool force = false,
   }) {
-    final params = <String>[];
-    if (status.isNotEmpty) {
-      params.add('status=${Uri.encodeComponent(status)}');
+    final period = _periodQueryParts(month: month, year: year).join('&');
+    _pendingCustomersStatus = status;
+    _pendingCustomersQ = q.trim();
+    _pendingCustomersArea = area.trim();
+    final poolReady =
+        !force && _customerPool != null && _customerPoolKey == period;
+    if (poolReady && !_needsLedgerFilter(status)) {
+      _applyCustomerPoolFilter();
+      return Future<void>.value();
     }
-    if (q.trim().isNotEmpty) params.add('q=${Uri.encodeComponent(q.trim())}');
-    if (area.trim().isNotEmpty) {
-      params.add('area=${Uri.encodeComponent(area.trim())}');
+    if (poolReady && _needsLedgerFilter(status)) {
+      final cached = _ledgerFilterCache[_ledgerCacheKey(period, status)];
+      if (cached != null && !force) {
+        _customers = _filterRows(
+          _rowsForLedgerStatus(status, cached),
+          q: q.trim(),
+          area: area.trim(),
+        );
+        _lastCustomersFetchStatus = status;
+        _lastCustomersFetchQ = q.trim();
+        _lastCustomersFetchArea = area.trim();
+        _customersLoading = false;
+        notifyListeners();
+        return Future<void>.value();
+      }
+      _customers = [];
+      _customersLoading = true;
+      _customersError = null;
+      notifyListeners();
+      return _once(
+        'customers-ledger|$period|$status',
+        () => _fetchLedgerFilter(period, status, silent: true),
+      ).then((_) {
+        if (_pendingCustomersStatus != status) return;
+        final rows = _ledgerFilterCache[_ledgerCacheKey(period, status)];
+        if (rows == null) return;
+        _customers = _filterRows(
+          _rowsForLedgerStatus(status, rows),
+          q: _pendingCustomersQ,
+          area: _pendingCustomersArea,
+        );
+        _lastCustomersFetchStatus = status;
+        _lastCustomersFetchQ = _pendingCustomersQ;
+        _lastCustomersFetchArea = _pendingCustomersArea;
+        _customersLoading = false;
+        notifyListeners();
+      });
     }
-    params.addAll(_periodQueryParts(month: month, year: year));
-    final query = params.join('&');
-    final isLatest = _customersLatestQuery == query;
-    _customersLatestQuery = query;
+
+    // Satu request pool per periode: tap tab Pelanggan dan sync awal tidak boleh dobel.
     return _once(
-      'customers|$query',
-      () => _fetchCustomers(query, status: status, q: q, area: area),
-      reuse: isLatest,
+      'customers-pool|$period',
+      () => _fetchCustomerPool(period, force: force),
+      reuse: true,
     );
   }
 
-  Future<void> _fetchCustomers(
-    String query, {
-    required String status,
-    required String q,
-    required String area,
-  }) async {
+  bool _needsLedgerFilter(String status) =>
+      status == 'isolir' || status == 'nonaktif' || status == 'inactive';
+
+  String _ledgerCacheKey(String period, String status) => '$period|$status';
+
+  Future<void> _fetchCustomerPool(String period, {bool force = false}) async {
     final requestId = ++_customersRequestId;
-    final cached = _customersCache[query];
-    final sameQuery =
-        status == _lastCustomersFetchStatus &&
-        q.trim() == _lastCustomersFetchQ &&
-        area.trim() == _lastCustomersFetchArea;
-    if (cached != null) {
-      _customers = cached;
-      _lastCustomersFetchStatus = status;
-      _lastCustomersFetchArea = area.trim();
-      _lastCustomersFetchQ = q.trim();
-    } else if (!sameQuery) {
-      // Jangan tampilkan daftar filter lama selama filter baru dimuat.
+    final hasPool = _customerPool != null && _customerPoolKey == period;
+    if (hasPool) {
+      _applyCustomerPoolFilter(notify: false);
+    } else {
       _customers = [];
     }
-    _customersLoading = true;
+    _customersLoading = !hasPool;
     _customersError = null;
     notifyListeners();
     try {
       final path =
-          '/api/mobile-adapter/collector/customers${query.isEmpty ? '' : '?$query'}';
+          '/api/mobile-adapter/collector/customers${period.isEmpty ? '' : '?$period'}';
       final r = await ApiClient.get(path);
       if (requestId != _customersRequestId) return;
-      final body = ApiClient.decodeJsonObject(
+      final body = await ApiClient.decodeJsonObjectAsync(
         r,
         debugLabel: 'collector/customers',
       );
       if (r.statusCode == 200 && body['success'] == true) {
         final raw = body['data'];
         if (raw is List) {
-          _customers = List<dynamic>.from(raw);
-          _customersCache[query] = _customers;
-          _lastCustomersFetchStatus = status;
-          _lastCustomersFetchArea = area.trim();
-          _lastCustomersFetchQ = q.trim();
+          _customerPool = _normalizeCustomerRows(raw);
+          _customerPoolKey = period;
+          _customersCache.clear();
+          if (force) _ledgerFilterCache.clear();
+          unawaited(_saveDiskCustomers(period, _customerPool!));
+          if (_needsLedgerFilter(_pendingCustomersStatus)) {
+            await _fetchLedgerFilter(
+              period,
+              _pendingCustomersStatus,
+              requestId: requestId,
+            );
+            return;
+          }
+          _applyCustomerPoolFilter(notify: false);
+          unawaited(_prefetchLedgerFiltersLater(period, requestId));
         } else {
           _customers = [];
           _customersError = 'Format data pelanggan tidak valid (bukan array).';
-        }
-        if (kDebugMode) {
-          debugPrint(
-            '[collector/customers] status=$status area="$area" q="$q" → ${_customers.length} baris',
-          );
         }
       } else {
         _customersError = body['message']?.toString() ?? 'Gagal memuat';
@@ -394,6 +498,240 @@ class CollectorProvider extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  Future<void> _prefetchLedgerFiltersLater(String period, int requestId) async {
+    await Future<void>.delayed(const Duration(milliseconds: 1600));
+    if (requestId != _customersRequestId) return;
+    if (_customerPoolKey != period) return;
+    await _prefetchLedgerFilters(period);
+  }
+
+  Future<void> _prefetchLedgerFilters(String period) async {
+    await Future.wait([
+      _once(
+        'customers-ledger|$period|isolir',
+        () => _fetchLedgerFilter(period, 'isolir', silent: true),
+      ),
+      _once(
+        'customers-ledger|$period|nonaktif',
+        () => _fetchLedgerFilter(period, 'nonaktif', silent: true),
+      ),
+    ]);
+  }
+
+  Future<void> _fetchLedgerFilter(
+    String period,
+    String status, {
+    int? requestId,
+    bool silent = false,
+  }) async {
+    final key = _ledgerCacheKey(period, status);
+    if (!silent) {
+      final cached = _ledgerFilterCache[key];
+      if (cached != null) {
+        _customers = _filterRows(
+          _rowsForLedgerStatus(status, cached),
+          q: _pendingCustomersQ,
+          area: _pendingCustomersArea,
+        );
+        _customersLoading = false;
+        notifyListeners();
+        return;
+      }
+      _customersLoading = _customers.isEmpty;
+      notifyListeners();
+    }
+    try {
+      final params = <String>['status=${Uri.encodeComponent(status)}'];
+      if (period.isNotEmpty) params.add(period);
+      final r = await ApiClient.get(
+        '/api/mobile-adapter/collector/customers?${params.join('&')}',
+      );
+      if (requestId != null && requestId != _customersRequestId) return;
+      final body = await ApiClient.decodeJsonObjectAsync(
+        r,
+        debugLabel: 'collector/customers',
+      );
+      if (r.statusCode == 200 && body['success'] == true && body['data'] is List) {
+        final rows = _normalizeCustomerRows(body['data'] as List);
+        _ledgerFilterCache[key] = rows;
+        if (!silent && _pendingCustomersStatus == status) {
+          _customers = _filterRows(
+            _rowsForLedgerStatus(status, rows),
+            q: _pendingCustomersQ,
+            area: _pendingCustomersArea,
+          );
+          _lastCustomersFetchStatus = status;
+          _lastCustomersFetchQ = _pendingCustomersQ;
+          _lastCustomersFetchArea = _pendingCustomersArea;
+        }
+      } else if (!silent) {
+        _customersError = body['message']?.toString() ?? 'Gagal memuat';
+      }
+    } catch (e) {
+      if (!silent) _customersError = e.toString();
+    } finally {
+      if (!silent && (requestId == null || requestId == _customersRequestId)) {
+        _customersLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Tab Isolir server hanya isi ledger bulan ini. Pelanggan yang statusnya
+  /// masih isolir, tetapi tercatat di bulan lain, tetap harus muncul di tab
+  /// Isolir supaya tidak nyasar ke tab lain atau hilang dari filter.
+  List<dynamic> _rowsForLedgerStatus(String status, List<dynamic> rows) {
+    if (status != 'isolir') return rows;
+    final seen = <String>{};
+    final merged = <dynamic>[];
+    void add(dynamic raw) {
+      final row = _asCustomerRow(raw);
+      if (row == null) return;
+      final id = row['id']?.toString() ?? '';
+      if (id.isEmpty || !seen.add(id)) return;
+      merged.add(row);
+    }
+
+    for (final raw in rows) {
+      add(raw);
+    }
+    for (final raw in _customerPool ?? const []) {
+      final row = _asCustomerRow(raw);
+      if (row == null) continue;
+      if (_customerMatchesFilter(row, status: 'isolir', q: '', area: '')) {
+        add(row);
+      }
+    }
+    merged.sort((a, b) {
+      final an =
+          (a is Map ? a['name'] : null)?.toString().toLowerCase() ?? '';
+      final bn =
+          (b is Map ? b['name'] : null)?.toString().toLowerCase() ?? '';
+      return an.compareTo(bn);
+    });
+    return merged;
+  }
+
+  List<dynamic> _filterRows(
+    List<dynamic> rows, {
+    required String q,
+    required String area,
+  }) {
+    return rows.where((raw) {
+      final row = _asCustomerRow(raw);
+      if (row == null) return false;
+      if (area.isNotEmpty) {
+        final rowArea = (row['area']?.toString() ?? '').trim().toLowerCase();
+        if (rowArea != area.toLowerCase()) return false;
+      }
+      if (q.isNotEmpty && !_customerMatchesQuery(row, q.toLowerCase())) {
+        return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  List<Map<String, dynamic>> _normalizeCustomerRows(List raw) {
+    final out = <Map<String, dynamic>>[];
+    for (final e in raw) {
+      final row = _asCustomerRow(e);
+      if (row != null) out.add(row);
+    }
+    return out;
+  }
+
+  Map<String, dynamic>? _asCustomerRow(dynamic raw) {
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    return null;
+  }
+
+  void _applyCustomerPoolFilter({bool notify = true}) {
+    final pool = _customerPool ?? const [];
+    _customers = pool.where((raw) {
+      final row = _asCustomerRow(raw);
+      return row != null &&
+          _customerMatchesFilter(
+            row,
+            status: _pendingCustomersStatus,
+            q: _pendingCustomersQ,
+            area: _pendingCustomersArea,
+          );
+    }).toList();
+    _lastCustomersFetchStatus = _pendingCustomersStatus;
+    _lastCustomersFetchQ = _pendingCustomersQ;
+    _lastCustomersFetchArea = _pendingCustomersArea;
+    if (kDebugMode) {
+      debugPrint(
+        '[collector/customers] status=$_pendingCustomersStatus '
+        'area="$_pendingCustomersArea" q="$_pendingCustomersQ" → ${_customers.length} baris',
+      );
+    }
+    if (notify) notifyListeners();
+  }
+
+  bool _customerMatchesFilter(
+    Map<String, dynamic> row, {
+    required String status,
+    required String q,
+    required String area,
+  }) {
+    if (area.isNotEmpty) {
+      final rowArea = (row['area']?.toString() ?? '').trim().toLowerCase();
+      if (rowArea != area.toLowerCase()) return false;
+    }
+    if (q.isNotEmpty && !_customerMatchesQuery(row, q.toLowerCase())) {
+      return false;
+    }
+
+    final st = (row['status']?.toString() ?? '').trim().toLowerCase();
+    final pay = (row['payment_status']?.toString() ?? '').trim().toLowerCase();
+    final life =
+        (row['lifetime_payment_status']?.toString() ?? pay).trim().toLowerCase();
+    final inactive = st == 'inactive' || st == 'nonaktif';
+    final isolir =
+        st == 'suspended' ||
+        st == 'suspend' ||
+        st == 'isolir' ||
+        st == 'isolated' ||
+        st.contains('isolir');
+    final baru = !inactive && !isolir && life == 'no_invoice';
+
+    switch (status) {
+      case 'isolir':
+        if (inactive || !isolir) return false;
+        if (life == 'paid' && pay != 'unpaid' && pay != 'overdue') return false;
+        return true;
+      case 'nonaktif':
+      case 'inactive':
+        return inactive;
+      case 'baru':
+        return baru;
+      case 'unpaid':
+        return !inactive &&
+            !isolir &&
+            !baru &&
+            (pay == 'unpaid' || pay == 'overdue');
+      case 'paid':
+        return !inactive && pay == 'paid';
+      default:
+        return true;
+    }
+  }
+
+  bool _customerMatchesQuery(Map<String, dynamic> row, String q) {
+    final hay = [
+      row['name'],
+      row['customer_id'],
+      row['username'],
+      row['id'],
+      row['address'],
+      row['phone'],
+      row['area'],
+    ].map((v) => v?.toString().toLowerCase() ?? '').join(' ');
+    return hay.contains(q);
   }
 
   Future<void> fetchSettlement({int? month, int? year}) {
@@ -432,6 +770,9 @@ class CollectorProvider extends ChangeNotifier {
     customersReloadNonce++;
     _overviewFetchedAt = null;
     _customersCache.clear();
+    _customerPool = null;
+    _customerPoolKey = null;
+    _ledgerFilterCache.clear();
     notifyListeners();
   }
 
@@ -770,4 +1111,13 @@ class CollectorProvider extends ChangeNotifier {
       return e.toString();
     }
   }
+}
+
+String _encodeCustomersCache(Map<String, dynamic> payload) => jsonEncode(payload);
+
+Map<String, dynamic> _decodeCustomersCache(String raw) {
+  final decoded = jsonDecode(raw);
+  if (decoded is Map<String, dynamic>) return decoded;
+  if (decoded is Map) return Map<String, dynamic>.from(decoded);
+  return <String, dynamic>{};
 }

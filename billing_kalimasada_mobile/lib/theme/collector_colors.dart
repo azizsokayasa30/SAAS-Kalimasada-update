@@ -57,12 +57,12 @@ class FieldCollectorColors {
   /// Ringkasan: satu warna per jenis.
   static const Color statTotalBg = Color(0xFFE3EDFF);
   static const Color statTotalIcon = Color(0xFF1565C0);
-  static const Color statBelumBg = Color(0xFFFFF4E5);
-  static const Color statBelumIcon = Color(0xFFE65100);
+  static const Color statBelumBg = Color(0xFFFFEBEE);
+  static const Color statBelumIcon = Color(0xFFD32F2F);
   static const Color statLunasBg = Color(0xFFE8F5E9);
   static const Color statLunasIcon = Color(0xFF2E7D32);
-  static const Color statIsolirBg = Color(0xFFF1E8FF);
-  static const Color statIsolirIcon = Color(0xFF7B1FA2);
+  static const Color statIsolirBg = Color(0xFFFFF4E5);
+  static const Color statIsolirIcon = Color(0xFFE65100);
   static const Color statNonaktifBg = Color(0xFFF0F0F0);
   static const Color statNonaktifIcon = Color(0xFF616161);
   static const Color statBaruBg = Color(0xFFE0F7FA);

@@ -2361,7 +2361,7 @@ router.post('/api/android-tool/build', adminAuth, async (req, res) => {
                 release_notes: body.release_notes,
                 force_update: body.force_update,
                 flutter_path: body.flutter_path,
-                update_manifest: true
+                update_manifest: false
             });
         }
 

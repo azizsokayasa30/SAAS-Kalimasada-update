@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -6,12 +8,21 @@ import '../../store/collector_notification_provider.dart';
 import '../../theme/collector_colors.dart';
 import '../../utils/collector_debug_log.dart';
 import 'collector_notifications_screen.dart';
+import 'collector_area_filter_sheet.dart';
 import 'collector_customer_detail_sheet.dart';
 import 'collector_payment_status_badge.dart';
 
+final NumberFormat _rupiahFmt = NumberFormat.decimalPattern('id_ID');
+
 String _rupiah(num? v) {
   final n = (v ?? 0).round();
-  return 'Rp ${NumberFormat.decimalPattern('id_ID').format(n)}';
+  return 'Rp ${_rupiahFmt.format(n)}';
+}
+
+Map<String, dynamic>? _customerRow(dynamic raw) {
+  if (raw is Map<String, dynamic>) return raw;
+  if (raw is Map) return Map<String, dynamic>.from(raw);
+  return null;
 }
 
 num? _coerceNum(dynamic v) {
@@ -45,6 +56,7 @@ class CollectorCustomersScreen extends StatefulWidget {
 
 class _CollectorCustomersScreenState extends State<CollectorCustomersScreen> {
   final _search = TextEditingController();
+  Timer? _searchDebounce;
   String _status = '';
 
   /// Kosong = semua wilayah; nilai = string persis seperti `collector_areas.area` di server.
@@ -52,18 +64,21 @@ class _CollectorCustomersScreenState extends State<CollectorCustomersScreen> {
   bool _syncing = false;
   int _loadGeneration = 0;
 
-  Future<void> _loadCustomers({String? statusOverride}) async {
+  Future<void> _loadCustomers({
+    String? statusOverride,
+    bool force = false,
+  }) async {
     final gen = ++_loadGeneration;
     final status = statusOverride ?? _status;
     collectorDbg(
       'Pelanggan: load gen=$gen status="$status" area="$_areaFilter" stamp=${widget.syncStamp}',
     );
     final col = context.read<CollectorProvider>();
-    col.fetchCollectorAreas();
     await col.fetchCustomers(
       status: status,
       q: _search.text,
       area: _areaFilter,
+      force: force,
     );
     if (!mounted || gen != _loadGeneration) return;
     collectorDbg(
@@ -82,8 +97,20 @@ class _CollectorCustomersScreenState extends State<CollectorCustomersScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _search.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 350), _reload);
+  }
+
+  void _clearSearch() {
+    _searchDebounce?.cancel();
+    _search.clear();
+    _reload();
   }
 
   @override
@@ -115,78 +142,18 @@ class _CollectorCustomersScreenState extends State<CollectorCustomersScreen> {
     _loadCustomers();
   }
 
-  void _openAreaFilterSheet() {
+  Future<void> _openAreaFilterSheet() async {
     final col = context.read<CollectorProvider>();
-    final areas = col.collectorAreas;
-    const primary = Color(0xFF001F3F);
-
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) {
-        return SafeArea(
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
-                  child: Text(
-                    'Filter wilayah',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 18,
-                      color: primary,
-                    ),
-                  ),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.public_rounded),
-                  title: const Text('Semua wilayah'),
-                  trailing: _areaFilter.isEmpty
-                      ? const Icon(Icons.check, color: primary)
-                      : null,
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _applyAreaFilter('');
-                  },
-                ),
-                ...areas.map((r) {
-                  final a = r['area']?.toString() ?? '';
-                  if (a.isEmpty) return const SizedBox.shrink();
-                  final sel = _areaFilter == a;
-                  return ListTile(
-                    leading: const Icon(Icons.place_outlined),
-                    title: Text(a),
-                    trailing: sel
-                        ? const Icon(Icons.check, color: primary)
-                        : null,
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _applyAreaFilter(a);
-                    },
-                  );
-                }),
-                if (areas.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                    child: Text(
-                      'Wilayah penugasan belum diatur di admin. Semua pelanggan dalam pool kolektor tetap ditampilkan.',
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 1.4,
-                        color: Colors.grey.shade700,
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 8),
-              ],
-            ),
-          ),
-        );
-      },
+    await col.fetchCollectorAreas();
+    if (!mounted) return;
+    final picked = await showCollectorAreaFilterSheet(
+      context,
+      areas: col.collectorAreas,
+      selectedArea: _areaFilter,
     );
+    if (picked == null || !mounted) return;
+    if (picked == _areaFilter) return;
+    _applyAreaFilter(picked);
   }
 
   Future<void> _doSync() async {
@@ -207,7 +174,6 @@ class _CollectorCustomersScreenState extends State<CollectorCustomersScreen> {
       (CollectorProvider p) =>
           (p.customers, p.customersLoading, p.customersError),
     );
-    final unread = context.watch<CollectorNotificationProvider>().unreadCount;
     const primary = Color(0xFF001F3F);
     const bg = FieldCollectorColors.dashboardCanvas;
 
@@ -218,187 +184,116 @@ class _CollectorCustomersScreenState extends State<CollectorCustomersScreen> {
         foregroundColor: primary,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
-        centerTitle: true,
-        leadingWidth: 152,
-        leading: Align(
-          alignment: Alignment.centerLeft,
-          child: Padding(
-            padding: const EdgeInsets.only(left: 6),
-            child: Material(
-              color: FieldCollectorColors.statTotalBg,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(999),
-                side: BorderSide(
-                  color: FieldCollectorColors.statTotalIcon.withValues(
-                    alpha: 0.28,
-                  ),
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: _openAreaFilterSheet,
-                borderRadius: BorderRadius.circular(999),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.filter_alt_rounded,
-                        size: 18,
-                        color: FieldCollectorColors.statTotalIcon,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Filter area',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 14,
-                          height: 1.1,
-                          color: primary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
+        toolbarHeight: 68,
+        titleSpacing: 16,
         title: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
               'Pelanggan',
               style: TextStyle(
-                fontWeight: FontWeight.w800,
-                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                fontSize: 20,
+                height: 1.2,
+                letterSpacing: -0.1,
                 color: primary,
               ),
             ),
-            if (_areaFilter.isNotEmpty)
-              Text(
-                _areaFilter,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: primary.withValues(alpha: 0.72),
-                ),
+            Text(
+              _areaFilter.isEmpty ? 'Semua wilayah' : _areaFilter,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                height: 1.2,
+                color: primary.withValues(alpha: 0.62),
               ),
+            ),
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'Notifikasi',
-            iconSize: 32,
-            padding: const EdgeInsets.all(10),
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            onPressed: () async {
-              final nav = Navigator.of(context);
-              final notifProv = context.read<CollectorNotificationProvider>();
-              await nav.push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => const CollectorNotificationsScreen(),
-                ),
-              );
-              await notifProv.fetchNotifications(silent: true);
-            },
-            icon: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                const Icon(Icons.notifications_outlined, size: 32),
-                if (unread > 0)
-                  Positioned(
-                    right: 0,
-                    top: -1,
-                    child: Container(
-                      width: 11,
-                      height: 11,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFFF1744),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+          _headerAction(
+            tooltip: 'Filter area',
+            icon: Icons.tune_rounded,
+            highlighted: _areaFilter.isNotEmpty,
+            onTap: () => _openAreaFilterSheet(),
           ),
+          const _CustomersNotificationAction(),
+          const SizedBox(width: 10),
         ],
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1),
-        ),
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _search,
-                    decoration: InputDecoration(
-                      hintText: 'Cari nama atau ID…',
-                      prefixIcon: const Icon(
-                        Icons.search,
-                        color: FieldCollectorColors.onSurfaceVariant,
-                      ),
-                      filled: true,
-                      fillColor: const Color(0xFFE7E8E9),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(999),
-                        borderSide: const BorderSide(
-                          color: FieldCollectorColors.outlineVariant,
-                        ),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(999),
-                        borderSide: const BorderSide(
-                          color: Color(0xFF001F3F),
-                          width: 1.5,
-                        ),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        vertical: 12,
-                        horizontal: 4,
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _search,
+              builder: (context, value, _) {
+                return TextField(
+                  controller: _search,
+                  textInputAction: TextInputAction.search,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    height: 1.25,
+                    color: FieldCollectorColors.onSurface,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: 'Cari nama atau ID…',
+                    hintStyle: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      color: FieldCollectorColors.onSurfaceVariant.withValues(
+                        alpha: 0.7,
                       ),
                     ),
-                    onSubmitted: (_) => _reload(),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Material(
-                  color: FieldCollectorColors.primaryContainer,
-                  borderRadius: BorderRadius.circular(999),
-                  child: InkWell(
-                    onTap: _reload,
-                    borderRadius: BorderRadius.circular(999),
-                    child: const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: Icon(Icons.search, color: Colors.white),
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    suffixIcon: value.text.trim().isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Hapus pencarian',
+                            onPressed: _clearSearch,
+                            icon: const Icon(Icons.close_rounded, size: 18),
+                          ),
+                    filled: true,
+                    fillColor: Colors.white,
+                    contentPadding: const EdgeInsets.symmetric(
+                      vertical: 12,
+                      horizontal: 4,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide.none,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide.none,
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(
+                        color: primary.withValues(alpha: 0.28),
+                      ),
                     ),
                   ),
-                ),
-              ],
+                  onChanged: _onSearchChanged,
+                  onSubmitted: (_) {
+                    _searchDebounce?.cancel();
+                    _reload();
+                  },
+                );
+              },
             ),
           ),
           const SizedBox(height: 10),
           SizedBox(
-            height: 40,
+            height: 34,
             child: ListView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
               children: [
                 _FilterChip(
                   label: 'Semua',
@@ -439,7 +334,7 @@ class _CollectorCustomersScreenState extends State<CollectorCustomersScreen> {
               ],
             ),
           ),
-          const Divider(height: 1),
+          const SizedBox(height: 10),
           Expanded(
             child: customersLoading && customers.isEmpty
                 ? const Center(
@@ -480,6 +375,9 @@ class _CollectorCustomersScreenState extends State<CollectorCustomersScreen> {
                                   child: Text(
                                     'Belum ada pelanggan untuk filter ini.',
                                     style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500,
+                                      height: 1.35,
                                       color: Colors.grey.shade700,
                                     ),
                                   ),
@@ -489,12 +387,12 @@ class _CollectorCustomersScreenState extends State<CollectorCustomersScreen> {
                           )
                         : ListView.builder(
                             physics: const AlwaysScrollableScrollPhysics(),
-                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                            addAutomaticKeepAlives: false,
                             itemCount: customers.length,
                             itemBuilder: (context, i) {
-                              final raw = customers[i];
-                              if (raw is! Map) return const SizedBox.shrink();
-                              final row = Map<String, dynamic>.from(raw);
+                              final row = _customerRow(customers[i]);
+                              if (row == null) return const SizedBox.shrink();
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 12),
                                 child: _CustomerCard(
@@ -503,7 +401,8 @@ class _CollectorCustomersScreenState extends State<CollectorCustomersScreen> {
                                       showCollectorCustomerDetailSheet(
                                         context,
                                         row: row,
-                                        onRefreshCustomers: _reload,
+                                        onRefreshCustomers: () =>
+                                            _loadCustomers(force: true),
                                       ),
                                 ),
                               );
@@ -512,6 +411,117 @@ class _CollectorCustomersScreenState extends State<CollectorCustomersScreen> {
                   ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _headerAction({
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback onTap,
+    bool highlighted = false,
+    bool badge = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Tooltip(
+        message: tooltip,
+        child: Material(
+          color: highlighted
+              ? const Color(0xFFE8EEF7)
+              : const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(14),
+            child: SizedBox(
+              width: 42,
+              height: 42,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Icon(
+                    icon,
+                    size: 22,
+                    color: FieldCollectorColors.primaryContainer,
+                  ),
+                  if (badge)
+                    const Positioned(
+                      right: 9,
+                      top: 9,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Color(0xFFFF1744),
+                          shape: BoxShape.circle,
+                        ),
+                        child: SizedBox(width: 8, height: 8),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CustomersNotificationAction extends StatelessWidget {
+  const _CustomersNotificationAction();
+
+  @override
+  Widget build(BuildContext context) {
+    final unread = context.select(
+      (CollectorNotificationProvider p) => p.unreadCount,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Tooltip(
+        message: 'Notifikasi',
+        child: Material(
+          color: unread > 0 ? const Color(0xFFE8EEF7) : const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            onTap: () async {
+              final nav = Navigator.of(context);
+              final notifProv = context.read<CollectorNotificationProvider>();
+              await nav.push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => const CollectorNotificationsScreen(),
+                ),
+              );
+              await notifProv.fetchNotifications(silent: true);
+            },
+            borderRadius: BorderRadius.circular(14),
+            child: SizedBox(
+              width: 42,
+              height: 42,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  const Icon(
+                    Icons.notifications_none_rounded,
+                    size: 22,
+                    color: FieldCollectorColors.primaryContainer,
+                  ),
+                  if (unread > 0)
+                    const Positioned(
+                      right: 9,
+                      top: 9,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Color(0xFFFF1744),
+                          shape: BoxShape.circle,
+                        ),
+                        child: SizedBox(width: 8, height: 8),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -533,30 +543,41 @@ class _FilterChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sel = current == value;
+    const radius = 8.0;
+    final borderColor = sel
+        ? FieldCollectorColors.primaryContainer
+        : const Color(0xFF9AABC0);
     return Padding(
-      padding: const EdgeInsets.only(right: 8),
+      padding: const EdgeInsets.only(right: 6),
       child: Material(
         color: sel ? FieldCollectorColors.primaryContainer : Colors.white,
-        elevation: sel ? 0 : 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(999),
-          side: BorderSide(
-            color: sel
-                ? FieldCollectorColors.primaryContainer
-                : FieldCollectorColors.outlineVariant,
-          ),
-        ),
+        borderRadius: BorderRadius.circular(radius),
         child: InkWell(
           onTap: () => onTap(value),
-          borderRadius: BorderRadius.circular(999),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Text(
-              label,
-              style: TextStyle(
-                color: sel ? Colors.white : FieldCollectorColors.onSurface,
-                fontWeight: FontWeight.w600,
-                fontSize: 12,
+          borderRadius: BorderRadius.circular(radius),
+          child: Ink(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: borderColor, width: 1.2),
+            ),
+            child: SizedBox(
+              height: 34,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Center(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: sel
+                          ? Colors.white
+                          : FieldCollectorColors.primaryContainer,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      height: 1.1,
+                      letterSpacing: 0.1,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -597,156 +618,194 @@ class _CustomerCard extends StatelessWidget {
       paymentStatus: ps,
       lifetimePaymentStatus: lifePs,
     );
-    final amountColor = collectorPaymentAmountHeadlineColor(
-      isIsolirAccount: isIsolir,
-      isInactiveAccount: isInactive,
-      paymentStatus: ps,
-      lifetimePaymentStatus: lifePs,
-    );
+    final initial = name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase();
 
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onOpenDetail,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          width: double.infinity,
+        borderRadius: BorderRadius.circular(20),
+        child: Ink(
           decoration: BoxDecoration(
-            color: FieldCollectorColors.dashPriorityBg,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFFFE0B2), width: 1.2),
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white, width: 1.5),
             boxShadow: const [
               BoxShadow(
-                color: Color(0x10000000),
-                blurRadius: 10,
-                offset: Offset(0, 4),
+                color: Color(0x14001F3F),
+                blurRadius: 14,
+                offset: Offset(0, 5),
               ),
             ],
           ),
-          child: Container(
-            decoration: const BoxDecoration(
-              border: Border(
-                left: BorderSide(
-                  width: 5,
-                  color: FieldCollectorColors.dashPriorityRail,
-                ),
-              ),
-            ),
-            padding: const EdgeInsets.fromLTRB(12, 14, 14, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(18.5),
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(width: 7, color: badgeStyle.foreground),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(
-                            name,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 16,
-                              color: FieldCollectorColors.onSurface,
-                            ),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                width: 42,
+                                height: 42,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Text(
+                                  initial,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 17,
+                                    height: 1,
+                                    color:
+                                        FieldCollectorColors.primaryContainer,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 16,
+                                        height: 1.25,
+                                        letterSpacing: 0.1,
+                                        color: FieldCollectorColors.onSurface,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      idLine,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                        height: 1.2,
+                                        color: FieldCollectorColors
+                                            .onSurfaceVariant
+                                            .withValues(alpha: 0.88),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  badgeStyle.buildPill(fontSize: 12),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'Area',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                      height: 1.15,
+                                      color:
+                                          FieldCollectorColors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 118,
+                                    ),
+                                    child: Text(
+                                      areaDisplay,
+                                      textAlign: TextAlign.end,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                        height: 1.2,
+                                        letterSpacing: 0.2,
+                                        color: FieldCollectorColors.onSurface,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            idLine,
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 1.3,
-                              color: FieldCollectorColors.onSurfaceVariant
-                                  .withValues(alpha: 0.95),
-                            ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.home_work_rounded,
+                                size: 16,
+                                color: FieldCollectorColors.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  addr.isEmpty ? 'Alamat belum diisi' : addr,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    height: 1.3,
+                                    color: FieldCollectorColors.onSurfaceVariant
+                                        .withValues(alpha: 0.92),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _rupiah(price),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 17,
+                                    height: 1.2,
+                                    letterSpacing: -0.1,
+                                    color: FieldCollectorColors.onSurface,
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: const Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 22,
+                                  color: FieldCollectorColors.primaryContainer,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        badgeStyle.buildPill(),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Area',
-                          style: TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.4,
-                            color: FieldCollectorColors.onSurfaceVariant
-                                .withValues(alpha: 0.9),
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 150),
-                          child: Text(
-                            areaDisplay,
-                            textAlign: TextAlign.end,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: FieldCollectorColors.onSurface,
-                              height: 1.25,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.home_work_rounded,
-                      size: 17,
-                      color: FieldCollectorColors.onSurfaceVariant.withValues(
-                        alpha: 0.9,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        addr.isEmpty ? '—' : addr,
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 1.35,
-                          color: FieldCollectorColors.onSurfaceVariant
-                              .withValues(alpha: 0.95),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _rupiah(price),
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 17,
-                          color: amountColor,
-                        ),
-                      ),
-                    ),
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 22,
-                      color: FieldCollectorColors.statTotalIcon,
-                    ),
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),

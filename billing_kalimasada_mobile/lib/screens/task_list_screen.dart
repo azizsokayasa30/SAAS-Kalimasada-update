@@ -8,6 +8,53 @@ import 'new_task_screen.dart';
 import 'job_execution_screen.dart';
 import 'task_detail_screen.dart';
 
+String _taskDisplayText(String? raw) {
+  final text = raw?.trim() ?? '';
+  if (text.isEmpty) return '';
+  return text
+      .split(RegExp(r'\s+'))
+      .map((word) {
+        if (word.isEmpty) return word;
+        return word[0].toUpperCase() + word.substring(1).toLowerCase();
+      })
+      .join(' ');
+}
+
+Widget _taskIconLine(
+  IconData icon,
+  String value, {
+  int maxLines = 1,
+  bool emphasize = false,
+  bool bold = false,
+}) {
+  return Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(icon, size: 14, color: const Color(0xFF64748B)),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Text(
+          value,
+          maxLines: maxLines,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: emphasize ? 13 : 12,
+            fontWeight: bold
+                ? FontWeight.w700
+                : emphasize
+                ? FontWeight.w600
+                : FontWeight.w400,
+            color: emphasize
+                ? const Color(0xFF0F172A)
+                : const Color(0xFF475569),
+            height: 1.3,
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
 const _taskMonthNames = [
   'Januari',
   'Februari',
@@ -843,8 +890,13 @@ class _TaskListCard extends StatelessWidget {
     final duration = isCompleted ? taskWorkDuration(task) : null;
     final phone = task['phone']?.toString();
     final title = task['title']?.toString().trim();
-    final customer = task['customer']?.toString().trim();
-    final address = task['address']?.toString().trim();
+    final customer = _taskDisplayText(task['customer']?.toString());
+    final area = _taskDisplayText(
+      task['area']?.toString() ??
+          task['nama_area']?.toString() ??
+          task['customer_area']?.toString(),
+    );
+    final address = _taskDisplayText(task['address']?.toString());
     final taskId = task['id']?.toString() ?? '-';
 
     // Border seragam + strip kiri via Stack (hindari Border tidak seragam + radius
@@ -944,114 +996,71 @@ class _TaskListCard extends StatelessWidget {
                     height: 1.25,
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(
-                      Icons.apartment,
-                      size: 14,
-                      color: Color(0xFF64748B),
-                    ),
-                    const SizedBox(width: 8),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            (customer == null || customer.isEmpty)
-                                ? 'Nama Pelanggan'
-                                : customer,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF0F172A),
-                            ),
+                          _taskIconLine(
+                            Icons.person_outline,
+                            customer.isEmpty ? 'Nama Pelanggan' : customer,
+                            emphasize: true,
                           ),
-                          Text(
-                            'ID: $taskId',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF475569),
-                            ),
+                          const SizedBox(height: 4),
+                          _taskIconLine(Icons.badge_outlined, taskId),
+                          if (phone != null && phone.trim().isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            _taskIconLine(Icons.phone, phone.trim()),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _taskIconLine(
+                            Icons.map_outlined,
+                            area.isEmpty ? '-' : area.toUpperCase(),
+                            bold: true,
+                          ),
+                          const SizedBox(height: 4),
+                          _taskIconLine(
+                            Icons.location_on,
+                            address.isEmpty
+                                ? 'Alamat tidak tersedia'
+                                : address,
+                            maxLines: 2,
                           ),
                         ],
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 4),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(
-                      Icons.location_on,
-                      size: 14,
-                      color: Color(0xFF64748B),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        (address == null || address.isEmpty)
-                            ? 'Alamat tidak tersedia'
-                            : address,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Color(0xFF475569),
-                          height: 1.3,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (phone != null && phone.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.phone,
-                        size: 14,
-                        color: Color(0xFF64748B),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          phone,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF475569),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
                 const SizedBox(height: 6),
                 Row(
                   children: [
                     Icon(
                       Icons.engineering_rounded,
-                      size: 15,
+                      size: 14,
                       color: hasTech
                           ? const Color(0xFF2563EB)
                           : const Color(0xFF94A3B8),
                     ),
-                    const SizedBox(width: 7),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         hasTech ? techName : 'Belum ada teknisi',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: 12,
                           fontWeight:
-                              hasTech ? FontWeight.w700 : FontWeight.w500,
+                              hasTech ? FontWeight.w600 : FontWeight.w500,
                           color: hasTech
                               ? const Color(0xFF1E3A8A)
                               : const Color(0xFF94A3B8),

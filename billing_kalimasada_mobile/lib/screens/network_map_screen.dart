@@ -6,7 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import '../services/api_client.dart';
 import 'odp_detail_screen.dart';
-import '../widgets/odp_map_marker.dart';
+import '../widgets/network_map_layers.dart';
 import '../widgets/satellite_tile_layer.dart';
 import 'tag_customer_location_screen.dart';
 import 'tag_location_screen.dart';
@@ -53,13 +53,16 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
 
   /// Cache layer — di-rebuild hanya saat data/filter berubah (bukan tiap frame animasi).
   final Map<String, Map> _customerById = {};
-  List<Marker> _cachedCustomerMarkers = const [];
-  List<Marker> _cachedOdpMarkers = const [];
+  final Map<String, Map> _odpByKey = {};
+  List<NetworkCustomerMarkerData> _cachedCustomerMarkers = const [];
+  List<NetworkOdpMarkerData> _cachedOdpMarkers = const [];
   List<Polyline> _cachedCablePolylines = const [];
   List<Polyline> _cachedBackbonePolylines = const [];
-  List<List<LatLng>> _cachedCableSegments = const [];
   List<List<LatLng>> _cachedBackboneSegments = const [];
+  List<List<LatLng>> _cachedCableFlowSegments = const [];
+  List<List<LatLng>> _cachedBackboneFlowSegments = const [];
   bool _flowAnimEnabled = true;
+  bool _ignoreNextMapTap = false;
 
   @override
   void initState() {
@@ -122,6 +125,18 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
               (c) => MapEntry(c['id'].toString(), c),
             ),
       );
+    _odpByKey
+      ..clear()
+      ..addEntries(
+        _odps.whereType<Map>().expand((o) {
+          final keys = <String>{
+            if (o['id'] != null) o['id'].toString(),
+            if (o['code'] != null) o['code'].toString(),
+            if (o['name'] != null) o['name'].toString(),
+          };
+          return keys.map((key) => MapEntry(key, o));
+        }),
+      );
 
     _cachedBackboneSegments = _buildBackboneSegments();
     _cachedBackbonePolylines = _cachedBackboneSegments
@@ -164,7 +179,8 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
       cableSegments.add([LatLng(toLat, toLng), LatLng(fromLat, fromLng)]);
     }
     _cachedCablePolylines = cablePolylines;
-    _cachedCableSegments = cableSegments;
+    _cachedCableFlowSegments = _sampleSegments(cableSegments);
+    _cachedBackboneFlowSegments = _sampleSegments(_cachedBackboneSegments);
 
     _cachedCustomerMarkers = _customers
         .whereType<Map>()
@@ -173,34 +189,13 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
           final lat = (c['latitude'] as num?)?.toDouble();
           final lng = (c['longitude'] as num?)?.toDouble();
           if (lat == null || lng == null) return null;
-          final online = _isCustomerOnlineOnMap(c);
-          final color =
-              online ? const Color(0xFF2196F3) : _customerOfflineColor;
-          final row = Map<String, dynamic>.from(c);
-          return Marker(
+          return NetworkCustomerMarkerData(
             point: LatLng(lat, lng),
-            width: 20,
-            height: 20,
-            alignment: Alignment.center,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _onCustomerMarkerTap(row),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: color,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 1),
-                ),
-                child: const Icon(
-                  Icons.home_rounded,
-                  size: 11,
-                  color: Colors.white,
-                ),
-              ),
-            ),
+            online: _isCustomerOnlineOnMap(c),
+            row: Map<String, dynamic>.from(c),
           );
         })
-        .whereType<Marker>()
+        .whereType<NetworkCustomerMarkerData>()
         .toList(growable: false);
 
     _cachedOdpMarkers = _odps
@@ -213,26 +208,13 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
           if (lat == null || lng == null) return null;
           final odpId =
               odp['code'] ?? odp['name'] ?? odp['id']?.toString() ?? '';
-          return Marker(
+          return NetworkOdpMarkerData(
             point: LatLng(lat, lng),
-            width: 26,
-            height: 30,
-            alignment: Alignment.topCenter,
-            child: GestureDetector(
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) =>
-                        OdpDetailScreen(odpId: odpId.toString()),
-                  ),
-                ).then((_) => _fetchNetworkMap());
-              },
-              child: OdpMapMarker(status: status, size: 24),
-            ),
+            status: status,
+            odpId: odpId.toString(),
           );
         })
-        .whereType<Marker>()
+        .whereType<NetworkOdpMarkerData>()
         .toList(growable: false);
 
     _syncFlowAnimation();
@@ -587,10 +569,8 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
     final odpKey =
         (row['odp_id'] ?? row['odp_code'] ?? row['odp_name'])?.toString();
     if (odpKey != null && odpKey.isNotEmpty) {
-      for (final o in _odps.whereType<Map>()) {
-        final key = (o['id'] ?? o['code'] ?? o['name'])?.toString();
-        if (key == odpKey) return o;
-      }
+      final hit = _odpByKey[odpKey];
+      if (hit != null) return hit;
     }
     final lat = (row['odp_lat'] as num?)?.toDouble();
     final lng = (row['odp_lng'] as num?)?.toDouble();
@@ -634,13 +614,6 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
         .toList();
   }
 
-  LatLng _interpolatePoint(LatLng a, LatLng b, double t) {
-    return LatLng(
-      a.latitude + ((b.latitude - a.latitude) * t),
-      a.longitude + ((b.longitude - a.longitude) * t),
-    );
-  }
-
   List<List<LatLng>> _sampleSegments(
     List<List<LatLng>> segments, {
     int maxCount = _maxFlowDots,
@@ -651,26 +624,6 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
       out.add(segments[(i * segments.length) ~/ maxCount]);
     }
     return out;
-  }
-
-  List<CircleMarker> _buildFlowDots(
-    List<List<LatLng>> segments, {
-    required Color color,
-    required double phaseShift,
-  }) {
-    if (!_flowAnimEnabled || segments.isEmpty) return const [];
-    final t = (_flowController.value + phaseShift) % 1.0;
-    final sampled = _sampleSegments(segments);
-    return sampled.map((segment) {
-      final p = _interpolatePoint(segment.first, segment.last, t);
-      return CircleMarker(
-        point: p,
-        radius: 3.4,
-        color: color,
-        borderColor: Colors.white,
-        borderStrokeWidth: 0.8,
-      );
-    }).toList(growable: false);
   }
 
   Widget _buildGpsPulseMarker() {
@@ -1033,7 +986,13 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
                   _isMapReady = true;
                 },
                 onTap: (tapPosition, latLng) {
-                  setState(() => _selectedMapCustomer = null);
+                  if (_ignoreNextMapTap) {
+                    _ignoreNextMapTap = false;
+                    return;
+                  }
+                  if (_selectedMapCustomer != null) {
+                    setState(() => _selectedMapCustomer = null);
+                  }
                 },
                 onPositionChanged: (position, hasGesture) {
                   if (hasGesture) {
@@ -1045,27 +1004,36 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
                 const SatelliteTileLayer(),
                 PolylineLayer(polylines: _cachedBackbonePolylines),
                 PolylineLayer(polylines: _cachedCablePolylines),
-                if (_flowAnimEnabled)
-                  AnimatedBuilder(
-                    animation: _flowController,
-                    builder: (context, _) {
-                      return CircleLayer(
-                        circles: [
-                          ..._buildFlowDots(
-                            _cachedCableSegments,
-                            color: _customerFlowColor,
-                            phaseShift: 0.0,
-                          ),
-                          ..._buildFlowDots(
-                            _cachedBackboneSegments,
-                            color: _backboneFlowColor,
-                            phaseShift: 0.35,
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                MarkerLayer(markers: _cachedCustomerMarkers),
+                NetworkMapFlowLayer(
+                  animation: _flowController,
+                  cableSegments: _cachedCableFlowSegments,
+                  backboneSegments: _cachedBackboneFlowSegments,
+                  cableColor: _customerFlowColor,
+                  backboneColor: _backboneFlowColor,
+                  enabled: _flowAnimEnabled,
+                ),
+                NetworkMapMarkerLayer(
+                  customers: _cachedCustomerMarkers,
+                  odps: _cachedOdpMarkers,
+                  onCustomerTap: (row) {
+                    _ignoreNextMapTap = true;
+                    _onCustomerMarkerTap(row);
+                  },
+                  onOdpTap: (odpId) {
+                    _ignoreNextMapTap = true;
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => OdpDetailScreen(odpId: odpId),
+                      ),
+                    ).then((_) => _fetchNetworkMap());
+                  },
+                  onBackgroundTap: () {
+                    if (_selectedMapCustomer != null) {
+                      setState(() => _selectedMapCustomer = null);
+                    }
+                  },
+                ),
                 if (_currentGpsLocation != null)
                   MarkerLayer(
                     markers: [
@@ -1078,7 +1046,6 @@ class _NetworkMapScreenState extends State<NetworkMapScreen>
                       ),
                     ],
                   ),
-                MarkerLayer(markers: _cachedOdpMarkers),
               ],
             ),
           ),

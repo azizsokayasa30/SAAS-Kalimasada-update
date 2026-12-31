@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS customer_isolir_ledger (
 let _tableReady = false;
 let _tablePromise = null;
 let _rolloverLocks = new Map();
+const PREPARE_VIEW_TTL_MS = 45000;
+const _prepareViewDoneAt = new Map();
+const _prepareViewLocks = new Map();
 
 function getDb(billingManager) {
     return billingManager && billingManager.db ? billingManager.db : null;
@@ -503,31 +506,56 @@ async function ensureMonthRollover(billingManager, tenantId) {
     return job;
 }
 
+function isPrepareForCollectorViewFresh(tenantId) {
+    const tid = parseInt(tenantId, 10);
+    if (!Number.isFinite(tid) || tid <= 0) return false;
+    const last = _prepareViewDoneAt.get(tid);
+    return !!(last && Date.now() - last < PREPARE_VIEW_TTL_MS);
+}
+
 async function prepareForCollectorView(billingManager, tenantId, mappedCustomerIds) {
     const tid = parseInt(tenantId, 10);
-    if (!Number.isFinite(tid) || tid <= 0) return;
+    if (!Number.isFinite(tid) || tid <= 0) return false;
+    const last = _prepareViewDoneAt.get(tid);
+    if (last && Date.now() - last < PREPARE_VIEW_TTL_MS) return false;
+    const pending = _prepareViewLocks.get(tid);
+    if (pending) {
+        await pending;
+        return false;
+    }
     const ids = (mappedCustomerIds || [])
         .map((x) => parseInt(x, 10))
         .filter((n) => Number.isFinite(n) && n > 0);
-    try {
-        // 1) Rekap dari histori kejadian Isolir (bulan asli)
-        await backfillIsolirRekapFromHistory(billingManager, tid, ids);
-        // 2) Pindahkan backfill yang salah masuk bulan berjalan → bulan sebelumnya
-        await repairMisplacedCurrentMonthBackfill(billingManager, tid);
-        // 3) Suspended tanpa ledger → catat di bulan histori / bulan sebelumnya
-        await backfillOpenSuspended(billingManager, tid, ids);
-        // 4) Roll Isolir yang sudah lewat jarak 2 bulan → Nonaktif
-        await ensureMonthRollover(billingManager, tid);
-        // Nonaktif: pastikan tidak tersisa tagihan unpaid sama sekali.
-        if (typeof billingManager.cancelUnpaidInvoicesForInactiveCustomers === 'function') {
-            await billingManager.cancelUnpaidInvoicesForInactiveCustomers(
-                tid,
-                'Nonaktif — tagihan dibatalkan otomatis'
-            );
+    const job = (async () => {
+        try {
+            // 1) Rekap dari histori kejadian Isolir (bulan asli)
+            await backfillIsolirRekapFromHistory(billingManager, tid, ids);
+            // 2) Pindahkan backfill yang salah masuk bulan berjalan → bulan sebelumnya
+            await repairMisplacedCurrentMonthBackfill(billingManager, tid);
+            // 3) Suspended tanpa ledger → catat di bulan histori / bulan sebelumnya
+            await backfillOpenSuspended(billingManager, tid, ids);
+            // 4) Roll Isolir yang sudah lewat jarak 2 bulan → Nonaktif
+            await ensureMonthRollover(billingManager, tid);
+            // Nonaktif: pastikan tidak tersisa tagihan unpaid sama sekali.
+            if (typeof billingManager.cancelUnpaidInvoicesForInactiveCustomers === 'function') {
+                await billingManager.cancelUnpaidInvoicesForInactiveCustomers(
+                    tid,
+                    'Nonaktif — tagihan dibatalkan otomatis'
+                );
+            }
+        } catch (e) {
+            logger.warn(`[isolir-ledger] prepareForCollectorView: ${e && e.message}`);
+        } finally {
+            _prepareViewDoneAt.set(tid, Date.now());
         }
-    } catch (e) {
-        logger.warn(`[isolir-ledger] prepareForCollectorView: ${e && e.message}`);
+    })();
+    _prepareViewLocks.set(tid, job);
+    try {
+        await job;
+    } finally {
+        if (_prepareViewLocks.get(tid) === job) _prepareViewLocks.delete(tid);
     }
+    return true;
 }
 
 /**
@@ -658,6 +686,7 @@ module.exports = {
     repairMisplacedCurrentMonthBackfill,
     ensureMonthRollover,
     prepareForCollectorView,
+    isPrepareForCollectorViewFresh,
     getIsolirCustomerIdSet,
     getNonaktifCustomerIdSet,
     calendarNow,

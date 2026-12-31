@@ -20,10 +20,12 @@ const PUB_CACHE_DIR = path.join(PUBLIC_APK_DIR, '.pub-cache');
 const KEYSTORE_DIR = path.join(PUBLIC_APK_DIR, 'keystore');
 const KEYSTORE_FILE = path.join(KEYSTORE_DIR, 'kalimasada.jks');
 const KEY_PROPERTIES_PATH = path.join(MOBILE_DIR, 'android/key.properties');
-/** SHA-256 sertifikat APK produksi lama (Windows 5.9.2) — fallback jika settings belum di-set. */
-const PRODUCTION_CERT_SHA256 = 'e2eb457739d49234a2b0bae4123deb166376e102bd6b2a8de666c42b095f0825';
+/** SHA-256 sertifikat APK lapangan 6.2.7 (.prod). Update OTA wajib memakai sertifikat yang sama. */
+const PRODUCTION_CERT_SHA256 = 'a170e0dd8e7c210618651ae88f6ba4c1b890c11677360acf1a83a6a718761e71';
 const MIN_KNOWN_PRODUCTION_BUILD = 91;
 const OTA_LATEST_APK_NAME = 'kalimasada-mobile-latest.apk';
+const PUBLISHED_MANIFEST_NAME = 'published-manifest.json';
+const OTA_HOLD_NAME = 'ota-hold.json';
 const BUILD_STATUS_PATH = path.join(PROJECT_ROOT, 'data/mobile-android-build.json');
 /** Package production di lapangan (OTA harus menimpa app 6.2.7 yang memakai .prod). */
 const EXPECTED_PRODUCTION_PACKAGE = 'com.example.billing_kalimasada_mobile.prod';
@@ -253,6 +255,22 @@ function resolveAaptPath() {
     return versions.length ? path.join(buildToolsRoot, versions[0], 'aapt') : null;
 }
 
+function resolveApksignerPath() {
+    const buildToolsRoot = path.join(DEFAULT_ANDROID_SDK_PATH, 'build-tools');
+    if (!fs.existsSync(buildToolsRoot)) return null;
+    const versions = fs
+        .readdirSync(buildToolsRoot)
+        .sort()
+        .reverse();
+    for (const name of versions) {
+        const unix = path.join(buildToolsRoot, name, 'apksigner');
+        const win = path.join(buildToolsRoot, name, 'apksigner.bat');
+        if (fs.existsSync(unix)) return unix;
+        if (fs.existsSync(win)) return win;
+    }
+    return null;
+}
+
 /**
  * Pastikan flavor production memakai applicationIdSuffix .prod.
  * Package di lapangan saat ini: com.example.billing_kalimasada_mobile.prod.
@@ -339,17 +357,18 @@ function validateBuiltApk(apkPath) {
 
     const badging = readApkBadging(apkPath);
     const pkg = badging.packageName;
-    if (pkg) {
-        if (pkg !== EXPECTED_PRODUCTION_PACKAGE) {
-            throw new Error(
-                `Package APK salah: "${pkg}" (harus "${EXPECTED_PRODUCTION_PACKAGE}"). ` +
-                    `Update OTA hanya menimpa app dengan package yang sama. Perbaiki flavor production lalu build ulang.`
-            );
-        }
-        appendBuildLog(`Package APK cocok: ${pkg}`);
-    } else {
-        appendBuildLog('Peringatan: aapt tidak tersedia — package APK tidak diverifikasi.');
+    if (!pkg) {
+        throw new Error(
+            'Package APK tidak bisa diverifikasi. aapt wajib ada agar update tidak gagal di HP pengguna.'
+        );
     }
+    if (pkg !== EXPECTED_PRODUCTION_PACKAGE) {
+        throw new Error(
+            `Package APK salah: "${pkg}" (harus "${EXPECTED_PRODUCTION_PACKAGE}"). ` +
+                `Update OTA hanya menimpa app dengan package yang sama. Perbaiki flavor production lalu build ulang.`
+        );
+    }
+    appendBuildLog(`Package APK cocok: ${pkg}`);
     if (badging.label && /\bprod\b/i.test(badging.label)) {
         throw new Error(
             `Nama APK salah: "${badging.label}". Update harus tetap Kalimasada Mobile, bukan Prod.`
@@ -359,25 +378,26 @@ function validateBuiltApk(apkPath) {
         appendBuildLog(`Nama APK: ${badging.label}`);
     }
 
-    try {
-        const { execFileSync } = require('child_process');
-        const bt = path.join(DEFAULT_ANDROID_SDK_PATH, 'build-tools/35.0.0/apksigner');
-        if (fs.existsSync(bt)) {
-            const out = execFileSync(bt, ['verify', '--print-certs', apkPath], { encoding: 'utf8' });
-            const m = out.match(/SHA-256 digest:\s*([a-f0-9]+)/i);
-            if (m) {
-                const fp = m[1].toLowerCase();
-                if (fp !== getExpectedCertSha256()) {
-                    throw new Error(
-                        'Sertifikat APK tidak sama dengan baseline OTA — instal/update akan gagal. Periksa keystore.'
-                    );
-                }
-                appendBuildLog('Sertifikat APK cocok dengan baseline OTA.');
-            }
-        }
-    } catch (e) {
-        if (e.message && e.message.includes('Sertifikat APK')) throw e;
+    const apksigner = resolveApksignerPath();
+    if (!apksigner) {
+        throw new Error(
+            'apksigner tidak ditemukan. Sertifikat APK wajib dicek agar update tidak gagal di HP pengguna.'
+        );
     }
+    const certOut = execFileSync(apksigner, ['verify', '--print-certs', apkPath], {
+        encoding: 'utf8'
+    });
+    const certMatch = certOut.match(/SHA-256 digest:\s*([a-f0-9]+)/i);
+    if (!certMatch) {
+        throw new Error('Sertifikat APK tidak terbaca. Build ulang sebelum dipublikasikan.');
+    }
+    const fp = certMatch[1].toLowerCase();
+    if (fp !== getExpectedCertSha256()) {
+        throw new Error(
+            'Sertifikat APK tidak sama dengan aplikasi yang sudah terpasang. Update akan gagal. Periksa keystore.'
+        );
+    }
+    appendBuildLog('Sertifikat APK cocok dengan aplikasi lapangan.');
 
     return { size_mb: sizeMb, package_name: pkg || null };
 }
@@ -801,11 +821,203 @@ function resolveFlutterExec(flutterPathSetting) {
     return det.path;
 }
 
+function publishedManifestPath() {
+    return path.join(PUBLIC_APK_DIR, PUBLISHED_MANIFEST_NAME);
+}
+
+function otaHoldPath() {
+    return path.join(PUBLIC_APK_DIR, OTA_HOLD_NAME);
+}
+
+function liveManifestPath() {
+    return path.join(PUBLIC_APK_DIR, 'manifest.json');
+}
+
+function versionedApkPath(versionName) {
+    return path.join(PUBLIC_APK_DIR, `kalimasada-mobile-${String(versionName || '').trim()}.apk`);
+}
+
+function readJsonFile(filePath) {
+    try {
+        if (!fs.existsSync(filePath)) return null;
+        return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    } catch (_) {
+        return null;
+    }
+}
+
+function writeJsonFile(filePath, value) {
+    if (!fs.existsSync(PUBLIC_APK_DIR)) {
+        fs.mkdirSync(PUBLIC_APK_DIR, { recursive: true });
+    }
+    fs.writeFileSync(filePath, JSON.stringify(value, null, 2) + '\n', 'utf8');
+}
+
+function apkFileLooksReady(apkPath) {
+    try {
+        if (!apkPath || !fs.existsSync(apkPath)) return false;
+        const st = fs.statSync(apkPath);
+        if (!st.isFile() || st.size < 1024 * 1024) return false;
+        const fd = fs.openSync(apkPath, 'r');
+        const buf = Buffer.alloc(4);
+        fs.readSync(fd, buf, 0, 4, 0);
+        fs.closeSync(fd);
+        return buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04;
+    } catch (_) {
+        return false;
+    }
+}
+
+function resolveManifestApkPath(apkUrl) {
+    const raw = String(apkUrl || '').trim();
+    if (!raw) return null;
+    let pathname = raw;
+    try {
+        if (/^https?:\/\//i.test(raw)) pathname = new URL(raw).pathname;
+    } catch (_) {
+        return null;
+    }
+    const base = path.basename(String(pathname).split('?')[0]);
+    if (!base || !base.toLowerCase().endsWith('.apk')) return null;
+    return path.join(PUBLIC_APK_DIR, base);
+}
+
+function normalizePublishManifest(parsed) {
+    if (!parsed || typeof parsed !== 'object') return null;
+    const version = parsed.version != null ? String(parsed.version).trim() : '';
+    const bnRaw = parsed.build_number != null ? parseInt(String(parsed.build_number), 10) : NaN;
+    const build_number = Number.isFinite(bnRaw) && bnRaw >= 0 ? bnRaw : null;
+    const apk_url = parsed.apk_url != null ? String(parsed.apk_url).trim() : '';
+    const release_notes = parsed.release_notes != null ? String(parsed.release_notes).trim() : '';
+    const forceRaw = parsed.force_update;
+    const force_update =
+        forceRaw === true ||
+        forceRaw === 1 ||
+        forceRaw === '1' ||
+        String(forceRaw).toLowerCase() === 'true';
+    if (!version || !apk_url || build_number == null) return null;
+    return {
+        version,
+        build_number,
+        apk_url,
+        release_notes: release_notes || 'Pembaruan aplikasi mobile.',
+        force_update
+    };
+}
+
+function manifestApkIsReady(manifest) {
+    const normalized = normalizePublishManifest(manifest);
+    if (!normalized) return false;
+    const versioned = versionedApkPath(normalized.version);
+    if (!apkFileLooksReady(versioned)) return false;
+    const referenced = resolveManifestApkPath(normalized.apk_url);
+    if (!referenced || !apkFileLooksReady(referenced)) return false;
+    const base = path.basename(referenced);
+    if (base === OTA_LATEST_APK_NAME) return true;
+    return base.includes(normalized.version);
+}
+
+function readLastSuccessfulManifest() {
+    const published = normalizePublishManifest(readJsonFile(publishedManifestPath()));
+    if (published && manifestApkIsReady(published)) return published;
+
+    const live = normalizePublishManifest(readJsonFile(liveManifestPath()));
+    if (live && manifestApkIsReady(live)) {
+        writeJsonFile(publishedManifestPath(), live);
+        return live;
+    }
+    return null;
+}
+
+function holdOtaUntilBuildFinishes() {
+    const current = readLastSuccessfulManifest();
+    writeJsonFile(otaHoldPath(), {
+        held_at: new Date().toISOString(),
+        manifest: current
+    });
+    return current;
+}
+
+function clearOtaHold() {
+    try {
+        if (fs.existsSync(otaHoldPath())) fs.unlinkSync(otaHoldPath());
+    } catch (_) {}
+}
+
+function restoreLastSuccessfulManifest() {
+    const held = readJsonFile(otaHoldPath());
+    const heldManifest = held && normalizePublishManifest(held.manifest);
+    const last = (heldManifest && manifestApkIsReady(heldManifest))
+        ? heldManifest
+        : readLastSuccessfulManifest();
+    if (!last) return null;
+    writeJsonFile(liveManifestPath(), last);
+    writeJsonFile(publishedManifestPath(), last);
+    setSetting('mobile_app_version', last.version);
+    setSetting('mobile_app_build', String(last.build_number));
+    setSetting('mobile_app_apk_url', last.apk_url);
+    setSetting('mobile_app_release_notes', last.release_notes);
+    return last;
+}
+
+/**
+ * Manifest yang boleh dilihat aplikasi.
+ * Saat build berjalan, tetap sajikan rilis sukses terakhir supaya notifikasi
+ * versi baru tidak muncul sebelum APK siap. Rilis baru hanya keluar setelah
+ * status build success dan file APK versinya ada.
+ */
+function readClientUpdateManifest() {
+    const status = String(readBuildStatus().status || 'idle');
+    const held = readJsonFile(otaHoldPath());
+
+    if (status === 'running') {
+        const heldManifest = held ? normalizePublishManifest(held.manifest) : null;
+        if (heldManifest && manifestApkIsReady(heldManifest)) return heldManifest;
+        const last = readLastSuccessfulManifest();
+        return last;
+    }
+
+    if (status === 'failed' || status === 'cancelled') {
+        const restored = restoreLastSuccessfulManifest();
+        clearOtaHold();
+        return restored;
+    }
+
+    const live = normalizePublishManifest(readJsonFile(liveManifestPath()));
+    if (live && manifestApkIsReady(live)) {
+        if (!readJsonFile(publishedManifestPath())) {
+            writeJsonFile(publishedManifestPath(), live);
+        }
+        return live;
+    }
+
+    const last = readLastSuccessfulManifest();
+    if (last) return last;
+
+    const fromSettings = normalizePublishManifest({
+        version: String(getSetting('mobile_app_version', '') || '').trim(),
+        build_number: getSetting('mobile_app_build', ''),
+        apk_url: String(getSetting('mobile_app_apk_url', '') || '').trim(),
+        release_notes: String(getSetting('mobile_app_release_notes', '') || '').trim(),
+        force_update: false
+    });
+    if (fromSettings && manifestApkIsReady(fromSettings)) return fromSettings;
+    return null;
+}
+
 function writePublishManifest({ versionName, versionCode, apkFileName, releaseNotes, forceUpdate }) {
     if (!fs.existsSync(PUBLIC_APK_DIR)) {
         fs.mkdirSync(PUBLIC_APK_DIR, { recursive: true });
     }
-    const apk_url = `/mobile-app/${apkFileName}`;
+    const apkName = apkFileName || `kalimasada-mobile-${versionName}.apk`;
+    const versioned = versionedApkPath(versionName);
+    const apkPath = path.join(PUBLIC_APK_DIR, apkName);
+    if (!apkFileLooksReady(versioned) || !apkFileLooksReady(apkPath)) {
+        throw new Error(
+            `APK ${versionName} belum ada atau belum utuh. Manifest update tidak dipublikasikan.`
+        );
+    }
+    const apk_url = `/mobile-app/${path.basename(apkPath)}`;
     const manifest = {
         version: versionName,
         build_number: versionCode,
@@ -813,7 +1025,8 @@ function writePublishManifest({ versionName, versionCode, apkFileName, releaseNo
         force_update: !!forceUpdate,
         release_notes: String(releaseNotes || '').trim() || 'Pembaruan aplikasi mobile.'
     };
-    fs.writeFileSync(path.join(PUBLIC_APK_DIR, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    writeJsonFile(liveManifestPath(), manifest);
+    writeJsonFile(publishedManifestPath(), manifest);
 
     setSetting('mobile_app_version', versionName);
     setSetting('mobile_app_build', String(versionCode));
@@ -840,41 +1053,19 @@ function saveMobileBuildConfig(input) {
     }
 
     let manifest = null;
-    // Jangan publish OTA rusak: hanya update manifest jika APK target sudah ada,
-    // atau jika update_manifest dipaksa true setelah build sukses.
+    // Versi baru hanya boleh masuk manifest jika APK versi itu sudah ada dan utuh.
+    // latest.apk lama tidak boleh dipakai untuk mengiklankan versi yang belum selesai dibuild.
     if (input.update_manifest === true) {
-        const apkName =
-            input.apk_file_name ||
-            `kalimasada-mobile-${versionName}.apk`;
+        const apkName = input.apk_file_name || `kalimasada-mobile-${versionName}.apk`;
         const apkPath = path.join(PUBLIC_APK_DIR, apkName);
-        const latestPath = path.join(PUBLIC_APK_DIR, OTA_LATEST_APK_NAME);
-        if (fs.existsSync(apkPath) || fs.existsSync(latestPath) || input.force_publish_manifest === true) {
+        if (apkFileLooksReady(versionedApkPath(versionName)) && apkFileLooksReady(apkPath)) {
             manifest = writePublishManifest({
                 versionName,
                 versionCode,
-                apkFileName: fs.existsSync(apkPath) ? apkName : (fs.existsSync(latestPath) ? OTA_LATEST_APK_NAME : apkName),
+                apkFileName: apkName,
                 releaseNotes: input.release_notes,
                 forceUpdate: input.force_update
             });
-        } else {
-            // Simpan force_update / notes ke settings saja; manifest ditulis saat build selesai.
-            setSetting('mobile_app_version', versionName);
-            setSetting('mobile_app_build', String(versionCode));
-            if (input.force_update != null) {
-                const manifestPath = path.join(PUBLIC_APK_DIR, 'manifest.json');
-                if (fs.existsSync(manifestPath)) {
-                    try {
-                        const existing = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-                        existing.version = versionName;
-                        existing.build_number = versionCode;
-                        existing.release_notes =
-                            String(input.release_notes || '').trim() || existing.release_notes || 'Pembaruan aplikasi mobile.';
-                        existing.force_update = !!input.force_update;
-                        fs.writeFileSync(manifestPath, JSON.stringify(existing, null, 2) + '\n', 'utf8');
-                        manifest = existing;
-                    } catch (_) {}
-                }
-            }
         }
     }
 
@@ -984,42 +1175,44 @@ async function startAndroidApkBuild(options = {}) {
         apk_path: null,
         logs: []
     });
-
-    if (String(options.version_code || cfg.version_code) !== String(versionCode)) {
-        appendBuildLog(
-            `Build number disesuaikan ke ${versionCode} (min ${resolveMinimumBuildNumber() + 1} untuk update dari app ${MIN_KNOWN_PRODUCTION_BUILD}+)`
-        );
-    }
-
-    writeAndroidKeyProperties();
-    appendBuildLog('Keystore OK — signing release dengan sertifikat baseline OTA');
-
-    saveMobileBuildConfig({
-        api_url: options.api_url || cfg.api_url,
-        app_name: options.app_name || cfg.app_name,
-        version_name: versionName,
-        version_code: versionCode,
-        release_notes: releaseNotes,
-        force_update: options.force_update,
-        flutter_path: options.flutter_path || cfg.flutter_path,
-        update_manifest: false
-    });
-
-    const readiness = readBuildReadiness();
-    if (!readiness.flutter.exists) {
-        throw new Error(readiness.items.find((i) => i.id === 'flutter')?.detail || 'Flutter SDK belum siap');
-    }
-    if (!readiness.java.ready) {
-        throw new Error('Java JDK 17 belum siap. Jalankan public/mobile-app/setup-android-build.sh');
-    }
-    if (!readiness.android_sdk.ready) {
-        throw new Error('Android SDK belum siap. Jalankan public/mobile-app/setup-android-build.sh');
-    }
-
-    appendBuildLog(`Memulai build APK v${versionName}+${versionCode}`);
-    appendBuildLog(`Flutter: ${flutterPath}`);
+    holdOtaUntilBuildFinishes();
+    appendBuildLog('Notifikasi update ditahan sampai APK selesai dan lolos validasi.');
 
     try {
+        if (String(options.version_code || cfg.version_code) !== String(versionCode)) {
+            appendBuildLog(
+                `Build number disesuaikan ke ${versionCode} (min ${resolveMinimumBuildNumber() + 1} untuk update dari app ${MIN_KNOWN_PRODUCTION_BUILD}+)`
+            );
+        }
+
+        writeAndroidKeyProperties();
+        appendBuildLog('Keystore OK — signing release dengan sertifikat baseline OTA');
+
+        saveMobileBuildConfig({
+            api_url: options.api_url || cfg.api_url,
+            app_name: options.app_name || cfg.app_name,
+            version_name: versionName,
+            version_code: versionCode,
+            release_notes: releaseNotes,
+            force_update: options.force_update,
+            flutter_path: options.flutter_path || cfg.flutter_path,
+            update_manifest: false
+        });
+
+        const readiness = readBuildReadiness();
+        if (!readiness.flutter.exists) {
+            throw new Error(readiness.items.find((i) => i.id === 'flutter')?.detail || 'Flutter SDK belum siap');
+        }
+        if (!readiness.java.ready) {
+            throw new Error('Java JDK 17 belum siap. Jalankan public/mobile-app/setup-android-build.sh');
+        }
+        if (!readiness.android_sdk.ready) {
+            throw new Error('Android SDK belum siap. Jalankan public/mobile-app/setup-android-build.sh');
+        }
+
+        appendBuildLog(`Memulai build APK v${versionName}+${versionCode}`);
+        appendBuildLog(`Flutter: ${flutterPath}`);
+
         if (!fs.existsSync(MOBILE_DIR)) {
             throw new Error('Folder billing_kalimasada_mobile tidak ada');
         }
@@ -1070,6 +1263,7 @@ async function startAndroidApkBuild(options = {}) {
             build_number: versionCode,
             error: null
         });
+        clearOtaHold();
         appendBuildLog(`Selesai. APK: ${dest}`);
         appendBuildLog(`OTA APK: ${otaApkAbs}`);
         appendBuildLog(`OTA manifest: ${otaManifestAbs}`);
@@ -1078,12 +1272,15 @@ async function startAndroidApkBuild(options = {}) {
         return { success: true, apk_path: dest, manifest };
     } catch (err) {
         const msg = err && err.message ? err.message : String(err);
+        restoreLastSuccessfulManifest();
+        clearOtaHold();
         writeBuildStatus({
             status: 'failed',
             finished_at: new Date().toISOString(),
             error: msg
         });
         appendBuildLog(`ERROR: ${msg}`);
+        appendBuildLog('Build gagal. Notifikasi update versi baru tidak dipublikasikan.');
         throw err;
     }
 }
@@ -1102,12 +1299,15 @@ function cancelActiveBuild() {
 
     // Bersihkan status "running" yatim (proses mati / restart server / cancel sebelumnya gagal)
     if (killed || st.status === 'running') {
+        restoreLastSuccessfulManifest();
+        clearOtaHold();
         writeBuildStatus({
             status: 'cancelled',
             finished_at: new Date().toISOString(),
             error: killed ? null : 'Build dibatalkan (proses sudah tidak aktif / status macet).'
         });
         appendBuildLog(killed ? 'Build dibatalkan.' : 'Build dibatalkan — status macet dibersihkan.');
+        appendBuildLog('Notifikasi update versi baru tidak dipublikasikan.');
         return true;
     }
 
@@ -1119,6 +1319,7 @@ module.exports = {
     saveMobileBuildConfig,
     startAndroidApkBuild,
     readBuildStatus,
+    readClientUpdateManifest,
     cancelActiveBuild,
     readKeystoreStatus,
     writeAndroidKeyProperties,
